@@ -76,6 +76,7 @@ class LeadFinder:
         self.search_button = ttk.Button(toolbar, text="Pretraži", command=self.start_search)
         self.search_button.pack(side="left")
         ttk.Button(toolbar, text="Izvezi CSV", command=self.export).pack(side="right")
+        ttk.Button(toolbar, text="Globalna pretraga / AI ponude", command=self.open_global).pack(side="right", padx=8)
         table = ttk.Frame(root, padding=(12, 0))
         table.grid(row=1, sticky="nsew")
         names = ("Firma", "Grad", "Delatnost", "Telefon", "Provera sajta", "Kontakt")
@@ -176,6 +177,10 @@ class LeadFinder:
                        (self.selected, self.site.get(), self.contact.get(), self.notes.get("1.0", "end-1c")))
         self.refresh()
         self.status.set("Evidencija kontakta je sačuvana.")
+
+    def open_global(self):
+        from leadfinder_global_gui import open_global_window
+        open_global_window(self.root)
 
     def open_search(self):
         row = self.rows[self.selected]

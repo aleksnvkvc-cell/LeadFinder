@@ -97,5 +97,34 @@ class GlobalLeadTests(unittest.TestCase):
         self.assertEqual(results[0][1][1], "Salon A")
 
 
+    def test_overpass_fallback_on_timeout(self):
+        import json
+        from io import BytesIO
+        import global_search
+        from urllib.error import URLError
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, size=-1):
+                return json.dumps({"elements": [{"type": "node", "id": 1}]}).encode()
+        with patch.dict("os.environ", {"LEADFINDER_OVERPASS_URL": ""}):
+            with patch.object(global_search, "urlopen", side_effect=[URLError("timeout"), Response()]) as remote:
+                self.assertEqual(len(global_search._download("[out:json];node(1);out;")), 1)
+                self.assertEqual(remote.call_count, 2)
+
+    def test_http_429_does_not_rotate_hosts(self):
+        import global_search
+        from urllib.error import HTTPError
+        error = HTTPError("https://example.org", 429, "Too Many Requests", {}, None)
+        with patch.dict("os.environ", {"LEADFINDER_OVERPASS_URL": ""}):
+            with patch.object(global_search, "urlopen", side_effect=error) as remote:
+                with self.assertRaises(global_search.SearchError) as failure:
+                    global_search._download("[out:json];node(1);out;")
+                self.assertIn("HTTP 429", str(failure.exception))
+                self.assertEqual(remote.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

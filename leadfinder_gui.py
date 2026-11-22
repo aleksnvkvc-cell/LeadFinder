@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 
 from leadfinder import CATEGORIES, FIELDS, csv_safe, scan
 from branding import apply_theme, header
+from updates import show_update_dialog
 
 CATEGORIES["stolarija"] = ("craft", "carpenter")
 SITE = ("Potrebna provera", "Ima sajt", "Nisam našao sajt")
@@ -80,6 +81,7 @@ class LeadFinder:
         self.search_button = ttk.Button(toolbar, text="Pretraži", style="Accent.TButton", command=self.start_search)
         self.search_button.pack(side="left")
         ttk.Button(toolbar, text="Izvezi CSV", command=self.export).pack(side="right")
+        ttk.Button(toolbar, text="Check for Updates", command=lambda: show_update_dialog(self.root)).pack(side="right", padx=5)
         ttk.Button(toolbar, text="Globalna pretraga / AI ponude", command=self.open_global).pack(side="right", padx=8)
         table = ttk.Frame(root, padding=(12, 0))
         table.grid(row=2, sticky="nsew")

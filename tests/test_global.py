@@ -73,8 +73,8 @@ class GlobalLeadTests(unittest.TestCase):
         }]).encode("utf-8")
         with patch.object(global_search, "CACHE_FILE", Path(self.temp.name) / "geocache.json"):
             with patch.object(global_search, "urlopen", return_value=response) as request:
-                self.assertEqual(global_search.geocode_city("GB", "London"), (51.3, -0.5, 51.7, 0.3))
-                self.assertEqual(global_search.geocode_city("GB", "London"), (51.3, -0.5, 51.7, 0.3))
+                self.assertEqual(global_search.geocode_city("GB", "Edinburgh"), (51.3, -0.5, 51.7, 0.3))
+                self.assertEqual(global_search.geocode_city("GB", "Edinburgh"), (51.3, -0.5, 51.7, 0.3))
                 self.assertEqual(request.call_count, 1)
 
     def test_global_scan_includes_businesses_with_and_without_sites(self):

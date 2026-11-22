@@ -40,6 +40,7 @@ FIELDS = ("osm_id", "name", "country", "city", "category", "address",
           "phone", "email", "website", "osm_url", "language", "website_status")
 GEOCODER_URL = "https://nominatim.openstreetmap.org/search"
 OVERPASS_ENDPOINTS = (
+    "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass-api.de/api/interpreter",
 )
@@ -178,24 +179,54 @@ def build_query(country, city, category, bbox=None):
 
 
 def _download(query):
+    """Try available providers on temporary errors; report diagnostics.
+
+    Avoid hammering rate-limited providers. Configuration for a self-hosted
+    endpoint: LEADFINDER_OVERPASS_URL=https://your-server/api/interpreter
+    """
+    custom = os.environ.get("LEADFINDER_OVERPASS_URL", "").strip()
+    endpoints = ((custom,) if custom else OVERPASS_ENDPOINTS)
     errors = []
-    for endpoint in OVERPASS_ENDPOINTS:
+    for endpoint in endpoints:
         request = Request(
             endpoint,
             data=urlencode({"data": query}).encode("utf-8"),
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+            },
         )
         try:
             with urlopen(request, timeout=48) as response:
                 payload = json.load(response)
             if not isinstance(payload, dict) or not isinstance(payload.get("elements"), list):
-                raise ValueError("Nedostaju elementi u odgovoru.")
+                raise ValueError("Server nije vratio ispravan JSON sa listom elemenata.")
             if payload.get("remark"):
                 raise ValueError(str(payload["remark"]))
             return payload["elements"]
-        except (HTTPError, URLError, TimeoutError, ValueError) as error:
-            errors.append(f"{endpoint}: {error}")
-    raise SearchError("OSM pretraga trenutno nije dostupna. " + " | ".join(errors))
+        except HTTPError as error:
+            code = error.code
+            errors.append(f"{endpoint}: HTTP {code}")
+            if code in (400, 401, 403, 406, 429):
+                reason = {
+                    400: "neispravan upit",
+                    401: "potrebna autorizacija",
+                    403: "pristup odbijen",
+                    406: "zahtev odbijen",
+                    429: "prekoračeno ograničenje zahteva",
+                }[code]
+                # Do not immediately rotate servers to evade rate limiting.
+                raise SearchError(
+                    f"Overpass je odbio zahtev (HTTP {code}: {reason}). "
+                    "Ne ponavljaj odmah pretragu. " + " | ".join(errors)
+                ) from error
+        except (URLError, TimeoutError, ValueError, OSError) as error:
+            errors.append(f"{endpoint}: {type(error).__name__}: {error}")
+    raise SearchError(
+        "Pretraga trenutno nije dostupna. Proveri internet, VPN/proxy "
+        "ili probaj kasnije. Detalji: " + " | ".join(errors)
+    )
 
 
 def scan(country, city, category):

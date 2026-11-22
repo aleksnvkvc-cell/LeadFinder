@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from global_search import CATEGORIES, COUNTRIES
 from leadfinder_global import approve, connect, make_draft, save_search
 from branding import apply_theme, header
+from updates import show_update_dialog
 
 DB_PATH = Path.home() / "leadfinder-global.sqlite3"
 
@@ -46,6 +47,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.scan_button.pack(side="left", padx=6)
         ttk.Button(controls, text="Osveži tabelu", command=self.refresh).pack(side="left")
         ttk.Button(controls, text="Izvezi ponude", command=self.export).pack(side="right")
+        ttk.Button(controls, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
 
         table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
         table_frame.grid(row=2, column=0, sticky="nsew")

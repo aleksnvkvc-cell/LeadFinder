@@ -19,6 +19,7 @@ CATEGORIES = {
     "frizer": ("shop", "hairdresser"),
     "restoran": ("amenity", "restaurant"),
     "zubar": ("amenity", "dentist"),
+    "stomatolog": ("amenity", "dentist"),
     "autoservis": ("shop", "car_repair"),
     "pekara": ("shop", "bakery"),
     "salon": ("shop", "beauty"),

@@ -67,3 +67,17 @@ You can also launch the global-only window with `python leadfinder_global_gui.py
 Note: the new interface is a local Windows/Tkinter GUI, **not** a hosted web application. Searches require an active internet connection. Existing Serbia-only search is unchanged. Global records use a separate SQLite database.
 
 The GUI never sends emails. The permission checkbox records *your own verification*, not an automatic legal assessment. Export includes only verified, approved and not-blocked records. The 10-email-per-day limit discussed for future sending is **not implemented** because sending itself is not implemented.
+
+## Search fix: November 2026
+
+Older builds relied on finding a perfect OSM administrative boundary relation for the entered city. This caused valid cities to yield zero candidates. Current searches now:
+1. Resolve an interactive city query with OpenStreetMap Nominatim and cache the city bounding box on disk.
+2. Search named businesses within that bounding box using Overpass. Includes both websites-listed and websites-not-listed cases in the global window.
+3. Try a second Overpass server on temporary failure and report a clear error when servers are unavailable.
+4. Use this shared engine in both the Serbian window and the global window.
+
+**Test:** `python -m unittest discover -s tests -v`, then open `python leadfinder_gui.py`, click **Globalna pretraga / AI ponude**, and try GB / London / dentist or RS / Beograd / hairdresser.
+
+Use `python leadfinder_global.py scan --country GB --city London --category dentist` to inspect network errors in the terminal.
+
+This is a **manual, low-volume prototype**. Public Nominatim limits users to at most one request per second, requires identifying requests and caching, and prohibits bulk/systematic city geocoding. Do not schedule large worldwide scans against public Nominatim/Overpass. For commercial scaling, use properly licensed data services or self-hosted infrastructure. A bbox may include businesses outside the administrative city, and OSM coverage varies by location.

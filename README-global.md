@@ -1,0 +1,53 @@
+# LeadFinder AI — global search (preview)
+
+This branch extends the existing Python/Windows LeadFinder without replacing the original Serbian CLI and GUI.
+
+## Requirements
+- Python 3.10+ (standard library only).
+- Network access to the public OpenStreetMap Overpass API for searches.
+- The public endpoint has rate limits and is not intended for aggressive batch crawling.
+
+## Search worldwide
+
+```powershell
+python leadfinder_global.py scan --country GB --city London --category dentist
+python leadfinder_global.py scan --country DE --city Berlin --category hairdresser
+python leadfinder_global.py list --status not_listed_in_osm
+```
+
+The country parameter accepts a two-letter ISO code. Results depend on the availability and local tagging of OpenStreetMap data, and not every administrative boundary will resolve. OSM has no website listed != the company has no website. The new global data is kept in `~/leadfinder-global.sqlite3`, separate from the original application's database.
+
+Supported initial categories: `hairdresser`, `restaurant`, `dentist`, `car_repair`, `bakery`, `beauty`, `carpenter`, `plumber`, `electrician`.
+
+## Outreach preparation
+
+```powershell
+python leadfinder_global.py list --status not_listed_in_osm
+python leadfinder_global.py draft --id node/12345 --sender "My Web Studio"
+python leadfinder_global.py export-drafts proposals.csv
+```
+
+Replace `node/12345` with an actual `osm_id` from the list. This prepares language-aware proposal drafts without sending email.
+
+Before approval, independently review the company, check whether it already has a website, and verify the lawful basis for contacting that address under the laws applicable to the recipient's location. Mark verified only if you have done those checks:
+
+```powershell
+python leadfinder_global.py permission --id node/12345 --verified
+python leadfinder_global.py approve --id node/12345
+python leadfinder_global.py opt-out --id node/12345
+```
+
+`approve` requires a nonempty business email and the verification flag. `opt-out` blocks future approval and exports. There is **no autonomous email sending**, Gmail sync, or reply monitoring in this version. These must be implemented separately with authorization, deduplication, throttling, audit logs and unsubscribe handling. Approved status is not equivalent to delivery.
+
+The draft language is inferred from the country; multilingual countries and individual language preferences require manual review. Templates cover Serbian, English, German and French; other locales fall back to English. Draft text does **not** claim the recipient lacks a website.
+
+## Privacy & data handling
+Only retain data needed for the intended work, secure local SQLite files, and review retention and suppression requirements. Do not treat publicly listed contact information as automatic consent to receive marketing.
+
+## Existing Windows application
+`leadfinder_gui.py`, `leadfinder.py`, and `build-windows.ps1` remain unchanged on this branch. Global functionality currently runs through a separate CLI; it is not yet integrated into the Windows graphical interface.
+
+## Run tests
+```powershell
+python -m unittest discover -s tests -v
+```

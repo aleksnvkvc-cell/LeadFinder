@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from global_search import build_query, valid_country
+from global_search import build_query, valid_country, scan as global_scan
 from leadfinder_global import connect, make_draft, approve, save_search
 
 
@@ -25,7 +25,7 @@ class GlobalLeadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             valid_country('GB";out;')
         with self.assertRaises(ValueError):
-            build_query("GB", "London", "invalid")
+            build_query("GB", "London", "invalid", (51.3, -0.5, 51.7, 0.3))
 
     def test_drafts_need_verified_permission_for_approval(self):
         with patch("leadfinder_global.scan", return_value=iter([self.row])):
@@ -54,6 +54,47 @@ class GlobalLeadTests(unittest.TestCase):
             save_search(self.db, "GB", "London", "dentist")
         result = self.db.execute("SELECT contact_permission FROM global_leads").fetchone()
         self.assertEqual(result[0], "verified")
+
+
+    def test_query_uses_bbox(self):
+        query = build_query("GB", "London", "dentist", (51.3, -0.5, 51.7, 0.3))
+        self.assertIn('["amenity"="dentist"]["name"](51.300000,-0.500000,51.700000,0.300000)', query)
+        self.assertNotIn("map_to_area", query)
+
+    def test_city_geocoder_cache(self):
+        import json
+        from unittest.mock import MagicMock
+        import global_search
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = json.dumps([{
+            "boundingbox": ["51.3", "51.7", "-0.5", "0.3"],
+            "addresstype": "city",
+        }]).encode("utf-8")
+        with patch.object(global_search, "CACHE_FILE", Path(self.temp.name) / "geocache.json"):
+            with patch.object(global_search, "urlopen", return_value=response) as request:
+                self.assertEqual(global_search.geocode_city("GB", "London"), (51.3, -0.5, 51.7, 0.3))
+                self.assertEqual(global_search.geocode_city("GB", "London"), (51.3, -0.5, 51.7, 0.3))
+                self.assertEqual(request.call_count, 1)
+
+    def test_global_scan_includes_businesses_with_and_without_sites(self):
+        elements = [
+            {"type": "node", "id": 1, "tags": {"name": "Practice A"}},
+            {"type": "way", "id": 2, "tags": {"name": "Practice B", "website": "https://example.com"}},
+        ]
+        with patch("global_search.geocode_city", return_value=(51.3, -0.5, 51.7, 0.3)):
+            with patch("global_search._download", return_value=elements):
+                rows = list(global_scan("GB", "London", "dentist"))
+        self.assertEqual([row[-1] for row in rows], ["not_listed_in_osm", "listed"])
+
+    def test_serbian_legacy_search_uses_shared_engine(self):
+        from leadfinder import scan as local_scan
+        example = ("node/1", "Salon A", "RS", "Beograd", "hairdresser", "",
+                   "", "", "", "https://www.openstreetmap.org/node/1", "sr",
+                   "not_listed_in_osm")
+        with patch("global_search.scan", return_value=iter([example])):
+            results = list(local_scan("Beograd", "frizer"))
+        self.assertEqual(results[0][1][1], "Salon A")
 
 
 if __name__ == "__main__":

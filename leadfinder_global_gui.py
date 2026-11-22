@@ -1,0 +1,267 @@
+"""Tkinter window for global LeadFinder searches and reviewed outreach drafts."""
+import csv
+import queue
+import threading
+import tkinter as tk
+from contextlib import closing
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from global_search import CATEGORIES, COUNTRIES
+from leadfinder_global import approve, connect, make_draft, save_search
+
+DB_PATH = Path.home() / "leadfinder-global.sqlite3"
+
+
+class GlobalLeadWindow(tk.Toplevel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("LeadFinder AI – Globalna pretraga")
+        self.geometry("1100x740")
+        self.minsize(820, 560)
+        self.events = queue.Queue()
+        self.selected_id = None
+        self.rows = {}
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+
+        controls = ttk.Frame(self, padding=12)
+        controls.grid(row=0, column=0, sticky="ew")
+        ttk.Label(controls, text="Država (ISO)").pack(side="left")
+        self.country = ttk.Combobox(controls, width=9, values=list(COUNTRIES), state="readonly")
+        self.country.set("RS")
+        self.country.pack(side="left", padx=6)
+        ttk.Label(controls, text="Grad").pack(side="left", padx=(8, 0))
+        self.city = ttk.Entry(controls, width=21)
+        self.city.insert(0, "Beograd")
+        self.city.pack(side="left", padx=6)
+        ttk.Label(controls, text="Delatnost").pack(side="left")
+        self.category = ttk.Combobox(controls, width=17, values=list(CATEGORIES), state="readonly")
+        self.category.set("hairdresser")
+        self.category.pack(side="left", padx=6)
+        self.scan_button = ttk.Button(controls, text="Pretraži svet", command=self.start_scan)
+        self.scan_button.pack(side="left", padx=6)
+        ttk.Button(controls, text="Osveži tabelu", command=self.refresh).pack(side="left")
+        ttk.Button(controls, text="Izvezi ponude", command=self.export).pack(side="right")
+
+        table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
+        table_frame.grid(row=1, column=0, sticky="nsew")
+        names = ("Firma", "Država", "Grad", "Delatnost", "Email", "Sajt u OSM", "Dozvola", "Ponuda")
+        self.table = ttk.Treeview(table_frame, columns=names, show="headings", selectmode="browse")
+        for name in names:
+            self.table.heading(name, text=name)
+            self.table.column(name, width=110, minwidth=75)
+        self.table.column("Firma", width=175)
+        self.table.column("Email", width=180)
+        self.table.pack(side="left", fill="both", expand=True)
+        ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview).pack(side="right", fill="y")
+        self.table.bind("<<TreeviewSelect>>", self.select)
+
+        editor = ttk.LabelFrame(self, text="Ponuda za izabranu firmu (ručno odobravanje)", padding=10)
+        editor.grid(row=2, column=0, sticky="ew", padx=12, pady=4)
+        editor.columnconfigure(1, weight=1)
+        self.selected_label = tk.StringVar(value="Izaberi firmu iz tabele.")
+        ttk.Label(editor, textvariable=self.selected_label).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(editor, text="Potpis").grid(row=1, column=0, sticky="w")
+        self.sender = ttk.Entry(editor)
+        self.sender.grid(row=1, column=1, sticky="ew", padx=8)
+        self.sender.insert(0, "Moja web agencija")
+        self.make_button = ttk.Button(editor, text="Napravi ponudu", command=self.make)
+        self.make_button.grid(row=1, column=2, padx=4)
+        self.preview_button = ttk.Button(editor, text="Prikaži ponudu", command=self.preview)
+        self.preview_button.grid(row=1, column=3, padx=4)
+
+        self.preview_text = tk.Text(editor, height=8, wrap="word")
+        self.preview_text.grid(row=2, column=0, columnspan=4, sticky="ew", pady=8)
+        self.preview_text.configure(state="disabled")
+
+        self.verified = tk.BooleanVar(value=False)
+        self.permission_check = ttk.Checkbutton(
+            editor, variable=self.verified,
+            text="Potvrdio/la sam osnov za kontaktiranje ove firme (nije automatska provera)",
+        )
+        self.permission_check.grid(row=3, column=0, columnspan=2, sticky="w")
+        self.permission_button = ttk.Button(editor, text="Sačuvaj proveru", command=self.save_permission)
+        self.permission_button.grid(row=3, column=2, padx=4)
+        self.approve_button = ttk.Button(editor, text="Odobri za izvoz", command=self.approve_selected)
+        self.approve_button.grid(row=3, column=3, padx=4)
+        self.optout_button = ttk.Button(editor, text="Ne kontaktirati", command=self.opt_out)
+        self.optout_button.grid(row=4, column=3, pady=5)
+
+        self.status = tk.StringVar(value="Nijedan email neće biti automatski poslat.")
+        ttk.Label(self, textvariable=self.status, padding=12).grid(row=3, column=0, sticky="ew")
+        self.refresh()
+
+    def db(self):
+        return connect(str(DB_PATH))
+
+    def refresh(self):
+        with closing(self.db()) as db:
+            rows = db.execute("""
+                SELECT l.osm_id,l.name,l.country,l.city,l.category,l.email,
+                       l.website_status,l.contact_permission,l.do_not_contact,
+                       COALESCE(d.status,'')
+                FROM global_leads l
+                LEFT JOIN outreach_drafts d USING (osm_id)
+                ORDER BY l.updated_at DESC,l.name LIMIT 2000
+            """).fetchall()
+        self.rows = {row[0]: row for row in rows}
+        self.table.delete(*self.table.get_children())
+        for row in rows:
+            osm_id, name, country, city, category, email, site, permission, blocked, draft = row
+            self.table.insert("", "end", iid=osm_id,
+                              values=(name, country, city, category, email,
+                                      "Nije naveden" if site == "not_listed_in_osm" else "Naveden",
+                                      "Blokiran" if blocked else permission, draft))
+        if self.selected_id in self.rows:
+            self.table.selection_set(self.selected_id)
+            self.table.see(self.selected_id)
+        self.select()
+
+    def select(self, event=None):
+        selection = self.table.selection()
+        self.selected_id = selection[0] if selection else None
+        row = self.rows.get(self.selected_id)
+        self.selected_label.set(
+            f"{row[1]} · {row[2]} · {row[3]}" if row else "Izaberi firmu iz tabele."
+        )
+        self.verified.set(bool(row and row[7] == "verified"))
+        enabled = "normal" if row and not row[8] else "disabled"
+        for button in (self.make_button, self.preview_button, self.permission_button, self.approve_button):
+            button.configure(state=enabled)
+        self.optout_button.configure(state="normal" if row else "disabled")
+        self.show_text("")
+
+    def show_text(self, value):
+        self.preview_text.configure(state="normal")
+        self.preview_text.delete("1.0", "end")
+        self.preview_text.insert("1.0", value)
+        self.preview_text.configure(state="disabled")
+
+    def start_scan(self):
+        city, country, category = self.city.get().strip(), self.country.get(), self.category.get()
+        if not city:
+            messagebox.showwarning("Grad", "Unesi grad.")
+            return
+        self.scan_button.configure(state="disabled")
+        self.status.set(f"Pretražujem {city}, {country}…")
+        threading.Thread(target=self.scan_worker, args=(country, city, category), daemon=True).start()
+        self.after(150, self.poll)
+
+    def scan_worker(self, country, city, category):
+        try:
+            with closing(self.db()) as db:
+                count = save_search(db, country, city, category)
+            self.events.put((True, f"Pronađeno {count} firmi. OSM podaci nisu dokaz da firma nema sajt."))
+        except Exception as error:
+            self.events.put((False, str(error)))
+
+    def poll(self):
+        try:
+            success, detail = self.events.get_nowait()
+        except queue.Empty:
+            self.after(150, self.poll)
+            return
+        self.scan_button.configure(state="normal")
+        self.status.set(detail)
+        if success:
+            self.refresh()
+        else:
+            messagebox.showerror("Pretraga", detail)
+
+    def make(self):
+        if not self.selected_id:
+            return
+        try:
+            with closing(self.db()) as db:
+                make_draft(db, self.selected_id, self.sender.get())
+        except ValueError as error:
+            messagebox.showerror("Ponuda", str(error))
+            return
+        self.refresh()
+        self.preview()
+        self.status.set("Ponuda pripremljena. Email nije poslat.")
+
+    def preview(self):
+        if not self.selected_id:
+            return
+        with closing(self.db()) as db:
+            row = db.execute(
+                "SELECT subject,body,status FROM outreach_drafts WHERE osm_id=?",
+                (self.selected_id,),
+            ).fetchone()
+        self.show_text(f"Naslov: {row[0]}\nStatus: {row[2]}\n\n{row[1]}" if row else "Ponuda još nije kreirana.")
+
+    def save_permission(self):
+        if not self.selected_id:
+            return
+        if not self.verified.get():
+            messagebox.showinfo("Provera", "Potvrdi proveru pre označavanja dozvole.")
+            return
+        if not messagebox.askyesno("Potvrda", "Da li si samostalno proverio/la pravni osnov za kontaktiranje ovog primaoca?"):
+            return
+        with closing(self.db()) as db, db:
+            db.execute("UPDATE global_leads SET contact_permission='verified' WHERE osm_id=? AND do_not_contact=0",
+                       (self.selected_id,))
+        self.refresh()
+        self.status.set("Ručna provera zabeležena. Nije izvršena automatska pravna validacija.")
+
+    def approve_selected(self):
+        if not self.selected_id:
+            return
+        try:
+            with closing(self.db()) as db:
+                approve(db, self.selected_id)
+        except ValueError as error:
+            messagebox.showerror("Odobrenje", str(error))
+            return
+        self.refresh()
+        self.status.set("Ponuda je odobrena za izvoz, ali nije poslata.")
+
+    def opt_out(self):
+        if not self.selected_id:
+            return
+        with closing(self.db()) as db, db:
+            db.execute("UPDATE global_leads SET do_not_contact=1 WHERE osm_id=?", (self.selected_id,))
+            db.execute("UPDATE outreach_drafts SET status='blocked' WHERE osm_id=?", (self.selected_id,))
+        self.refresh()
+        self.status.set("Firma označena kao 'Ne kontaktirati'.")
+
+    def export(self):
+        path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="leadfinder-ponude.csv",
+                                            filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            with closing(self.db()) as db, open(path, "w", newline="", encoding="utf-8-sig") as output:
+                writer = csv.writer(output)
+                writer.writerow(("Firma", "Email", "Naslov", "Poruka"))
+                for row in db.execute("""
+                    SELECT l.name,l.email,d.subject,d.body
+                    FROM outreach_drafts d JOIN global_leads l USING(osm_id)
+                    WHERE d.status='approved' AND l.do_not_contact=0
+                          AND l.contact_permission='verified' AND l.email <> ''
+                    ORDER BY l.name
+                """):
+                    writer.writerow([csv_safe(x) for x in row])
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Izvoz", str(error))
+            return
+        self.status.set("Izvezene su samo odobrene ponude. Nijedna nije poslata.")
+
+
+def csv_safe(value):
+    value = str(value or "")
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+
+
+def open_global_window(parent):
+    GlobalLeadWindow(parent)
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    root.withdraw()
+    window = GlobalLeadWindow(root)
+    window.protocol("WM_DELETE_WINDOW", root.destroy)
+    root.mainloop()

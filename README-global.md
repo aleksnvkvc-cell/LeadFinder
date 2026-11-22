@@ -81,3 +81,17 @@ Older builds relied on finding a perfect OSM administrative boundary relation fo
 Use `python leadfinder_global.py scan --country GB --city London --category dentist` to inspect network errors in the terminal.
 
 This is a **manual, low-volume prototype**. Public Nominatim limits users to at most one request per second, requires identifying requests and caching, and prohibits bulk/systematic city geocoding. Do not schedule large worldwide scans against public Nominatim/Overpass. For commercial scaling, use properly licensed data services or self-hosted infrastructure. A bbox may include businesses outside the administrative city, and OSM coverage varies by location.
+
+## Check for Updates (Windows EXE)
+
+Both LeadFinder windows now include **Check for Updates**. The executable embeds its build commit during PyInstaller packaging. The feature compares that commit to the newest **successful** `Windows EXE` GitHub Actions run.
+
+The repository is currently **private**:
+- Without `LEADFINDER_GITHUB_TOKEN`, the button opens the Windows EXE GitHub Actions page for manual checking after asking permission. This does not falsely claim to have checked online.
+- For automatic version comparison, configure a fine-grained GitHub token with minimal read-only access to the repository and Actions metadata in the environment variable `LEADFINDER_GITHUB_TOKEN`. Never place a token in source code or distribute it in a packaged EXE.
+- An available new build opens the GitHub Actions run so the user can download its artifact. The program **does not silently install** or run downloaded executables.
+- Update checking compares successful build commits; it is not a semantic-version release manager.
+
+## Additional category
+
+**Stomatolog** is available in both the Serbian and global categories. It uses the existing OSM mapping `amenity=dentist`, the same as the pre-existing `zubar` and `dentist` categories. Not all dental offices are mapped in OpenStreetMap.

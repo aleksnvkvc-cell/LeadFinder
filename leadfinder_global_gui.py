@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from global_search import CATEGORIES, COUNTRIES
 from leadfinder_global import approve, connect, make_draft, save_search
+from branding import apply_theme, header
 
 DB_PATH = Path.home() / "leadfinder-global.sqlite3"
 
@@ -16,17 +17,19 @@ DB_PATH = Path.home() / "leadfinder-global.sqlite3"
 class GlobalLeadWindow(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
-        self.title("LeadFinder AI – Globalna pretraga")
+        self.title("LeadFinder AI | Globalna pretraga")
+        apply_theme(self)
         self.geometry("1100x740")
         self.minsize(820, 560)
         self.events = queue.Queue()
         self.selected_id = None
         self.rows = {}
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
+        self.rowconfigure(2, weight=1)
+        header(self, "Global Search", "SVETSKA PRETRAGA  •  KONTAKTI  •  AI PONUDE").grid(row=0, column=0, sticky="ew")
 
         controls = ttk.Frame(self, padding=12)
-        controls.grid(row=0, column=0, sticky="ew")
+        controls.grid(row=1, column=0, sticky="ew")
         ttk.Label(controls, text="Država (ISO)").pack(side="left")
         self.country = ttk.Combobox(controls, width=9, values=list(COUNTRIES), state="readonly")
         self.country.set("RS")
@@ -39,13 +42,13 @@ class GlobalLeadWindow(tk.Toplevel):
         self.category = ttk.Combobox(controls, width=17, values=list(CATEGORIES), state="readonly")
         self.category.set("hairdresser")
         self.category.pack(side="left", padx=6)
-        self.scan_button = ttk.Button(controls, text="Pretraži svet", command=self.start_scan)
+        self.scan_button = ttk.Button(controls, text="Pretraži svet", style="Accent.TButton", command=self.start_scan)
         self.scan_button.pack(side="left", padx=6)
         ttk.Button(controls, text="Osveži tabelu", command=self.refresh).pack(side="left")
         ttk.Button(controls, text="Izvezi ponude", command=self.export).pack(side="right")
 
         table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
-        table_frame.grid(row=1, column=0, sticky="nsew")
+        table_frame.grid(row=2, column=0, sticky="nsew")
         names = ("Firma", "Država", "Grad", "Delatnost", "Email", "Sajt u OSM", "Dozvola", "Ponuda")
         self.table = ttk.Treeview(table_frame, columns=names, show="headings", selectmode="browse")
         for name in names:
@@ -60,7 +63,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.table.bind("<<TreeviewSelect>>", self.select)
 
         editor = ttk.LabelFrame(self, text="Ponuda za izabranu firmu (ručno odobravanje)", padding=10)
-        editor.grid(row=2, column=0, sticky="ew", padx=12, pady=4)
+        editor.grid(row=3, column=0, sticky="ew", padx=12, pady=4)
         editor.columnconfigure(1, weight=1)
         self.selected_label = tk.StringVar(value="Izaberi firmu iz tabele.")
         ttk.Label(editor, textvariable=self.selected_label).grid(row=0, column=0, columnspan=4, sticky="w")
@@ -91,7 +94,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.optout_button.grid(row=4, column=3, pady=5)
 
         self.status = tk.StringVar(value="Nijedan email neće biti automatski poslat.")
-        ttk.Label(self, textvariable=self.status, padding=12).grid(row=3, column=0, sticky="ew")
+        ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
         self.refresh()
 
     def db(self):

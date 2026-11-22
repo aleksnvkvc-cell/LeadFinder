@@ -54,7 +54,9 @@ class GlobalLeadWindow(tk.Toplevel):
         self.table.column("Firma", width=175)
         self.table.column("Email", width=180)
         self.table.pack(side="left", fill="both", expand=True)
-        ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview).pack(side="right", fill="y")
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.table.configure(yscrollcommand=scrollbar.set)
         self.table.bind("<<TreeviewSelect>>", self.select)
 
         editor = ttk.LabelFrame(self, text="Ponuda za izabranu firmu (ručno odobravanje)", padding=10)

@@ -44,6 +44,19 @@ OVERPASS_ENDPOINTS = (
     "https://overpass-api.de/api/interpreter",
 )
 CACHE_FILE = Path.home() / ".leadfinder-geocode-cache.json"
+# Approximate city bounding boxes for common first-run searches; not legal city boundaries.
+KNOWN_BBOXES = {
+    ("RS", "beograd"): (44.66, 20.25, 44.94, 20.65),
+    ("RS", "belgrade"): (44.66, 20.25, 44.94, 20.65),
+    ("RS", "novi sad"): (45.17, 19.72, 45.34, 19.98),
+    ("RS", "niš"): (43.23, 21.79, 43.40, 22.05),
+    ("RS", "nis"): (43.23, 21.79, 43.40, 22.05),
+    ("RS", "kragujevac"): (43.93, 20.78, 44.09, 21.01),
+    ("GB", "london"): (51.28, -0.51, 51.69, 0.33),
+    ("DE", "berlin"): (52.34, 13.09, 52.68, 13.77),
+    ("US", "new york"): (40.49, -74.27, 40.92, -73.68),
+}
+
 USER_AGENT = "LeadFinderAI/0.3 (+https://github.com/aleksnvkvc-cell/LeadFinder)"
 _GEOCODE_LOCK = threading.Lock()
 _LAST_GEOCODE = 0.0
@@ -96,6 +109,9 @@ def geocode_city(country, city):
     country = valid_country(country)
     city = city.strip()
     key = f"{country}:{city.casefold()}"
+    known = KNOWN_BBOXES.get((country, city.casefold()))
+    if known:
+        return known
     with _GEOCODE_LOCK:
         cache = _read_cache()
         if key in cache:

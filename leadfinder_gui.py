@@ -47,7 +47,8 @@ def search(city, category, events):
                 else:
                     db.execute("INSERT OR REPLACE INTO leads VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)
         count = sum(row is not None for _, row in rows)
-        events.put((True, (f"{city} · {category} · {count} kandidata iz OpenStreetMap-a"\n                          if count else f"{city} · {category}: nema firmi bez navedenog sajta u OSM podacima. Probaj drugu delatnost.")))
+        events.put((True, (f"{city} · {category} · {count} kandidata iz OpenStreetMap-a"
+                          if count else f"{city} · {category}: nema firmi bez navedenog sajta u OSM podacima. Probaj drugu delatnost.")))
     except Exception as error:
         events.put((False, f"Pretraga nije uspela. {error}"))
 

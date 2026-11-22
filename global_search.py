@@ -1,10 +1,16 @@
-"""Global OSM search extension for LeadFinder (Python standard library only).
+"""Global OpenStreetMap business lookup, without paid API keys.
 
-Searches businesses using named cities and country ISO codes through Overpass.
-No website tag means 'website not listed in OSM', never proof of no website.
+Manual city geocoding: Nominatim (cached); business search: Overpass (bbox).
+No website tag in OSM is not evidence the business has no website.
+Public Nominatim is suitable for occasional manual lookups, not bulk prospecting.
 """
 import json
+import os
 import re
+import threading
+import time
+from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -30,61 +36,172 @@ CATEGORIES = {
     "plumber": ("craft", "plumber"),
     "electrician": ("craft", "electrician"),
 }
-ENDPOINT = "https://overpass-api.de/api/interpreter"
 FIELDS = ("osm_id", "name", "country", "city", "category", "address",
           "phone", "email", "website", "osm_url", "language", "website_status")
+GEOCODER_URL = "https://nominatim.openstreetmap.org/search"
+OVERPASS_ENDPOINTS = (
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+)
+CACHE_FILE = Path.home() / ".leadfinder-geocode-cache.json"
+USER_AGENT = "LeadFinderAI/0.3 (+https://github.com/aleksnvkvc-cell/LeadFinder)"
+_GEOCODE_LOCK = threading.Lock()
+_LAST_GEOCODE = 0.0
+
+
+class SearchError(RuntimeError):
+    """Human-readable search failure (not a genuine zero-result search)."""
 
 
 def valid_country(value):
     country = value.upper().strip()
     if not re.fullmatch(r"[A-Z]{2}", country):
-        raise ValueError("Country must be a two-letter ISO 3166-1 code")
+        raise ValueError("Država mora biti dvoslovni ISO kod, npr. GB ili RS.")
     return country
 
 
-def build_query(country, city, category):
-    country = valid_country(country)
+def validate(city, category):
     city = city.strip()
     if not city or len(city) > 120:
-        raise ValueError("Enter a city name (up to 120 characters)")
+        raise ValueError("Unesi naziv grada (najviše 120 znakova).")
     if category not in CATEGORIES:
-        raise ValueError("Unknown category")
-    key, value = CATEGORIES[category]
-    # JSON string quoting prevents injecting Overpass query syntax.
-    name = json.dumps(city, ensure_ascii=False)
-    iso = json.dumps(country)
-    return f"""
-    [out:json][timeout:40];
-    area["ISO3166-1"={iso}]["admin_level"="2"]->.country;
-    nwr(area.country)["boundary"="administrative"]["name"={name}];
-    map_to_area ->.city;
-    nwr(area.city)["{key}"="{value}"]["name"];
-    out center tags;
+        raise ValueError("Nepoznata delatnost.")
+    return city
+
+
+def _read_cache():
+    try:
+        data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_cache(cache):
+    try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temp = CACHE_FILE.with_suffix(".tmp")
+        temp.write_text(json.dumps(cache), encoding="utf-8")
+        temp.replace(CACHE_FILE)
+    except OSError:
+        pass  # Cache failure must not hide search results.
+
+
+def geocode_city(country, city):
+    """Resolve a city bounding box once and cache it for later manual searches.
+
+    Nominatim public endpoint limits usage to <=1 request/second.
     """
+    global _LAST_GEOCODE
+    country = valid_country(country)
+    city = city.strip()
+    key = f"{country}:{city.casefold()}"
+    with _GEOCODE_LOCK:
+        cache = _read_cache()
+        if key in cache:
+            return tuple(cache[key])
+        elapsed = time.monotonic() - _LAST_GEOCODE
+        if _LAST_GEOCODE and elapsed < 1.1:
+            time.sleep(1.1 - elapsed)
+        params = urlencode({
+            "q": f"{city}, {COUNTRIES.get(country, country)}",
+            "countrycodes": country.lower(),
+            "format": "jsonv2",
+            "addressdetails": 1,
+            "limit": 5,
+        })
+        request = Request(
+            GEOCODER_URL + "?" + params,
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
+        _LAST_GEOCODE = time.monotonic()
+        try:
+            with urlopen(request, timeout=25) as response:
+                places = json.load(response)
+        except (HTTPError, URLError, TimeoutError, ValueError) as error:
+            raise SearchError(f"Servis za pronalaženje grada nije dostupan: {error}") from error
+        if not isinstance(places, list):
+            raise SearchError("Servis nije vratio ispravan odgovor za lokaciju.")
+        if not places:
+            raise SearchError(f"Grad '{city}' nije pronađen u državi {country}. Probaj drugi naziv grada.")
+        # Prioritize city or administrative boundaries over small POIs with similar names.
+        places.sort(key=lambda p: (
+            p.get("addresstype") not in ("city", "town", "municipality", "administrative"),
+            p.get("type") not in ("administrative", "city", "town"),
+        ))
+        try:
+            south, north, west, east = map(float, places[0]["boundingbox"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise SearchError("Izabrani grad nema ispravne geografske granice.") from error
+        if not (-90 <= south < north <= 90 and -180 <= west < east <= 180):
+            raise SearchError("Geografske granice grada nisu ispravne.")
+        bbox = (south, west, north, east)
+        cache[key] = bbox
+        _save_cache(cache)
+        return bbox
+
+
+def build_query(country, city, category, bbox=None):
+    """Build a valid Overpass query for a real lat/lon bounding box."""
+    valid_country(country)
+    validate(city, category)
+    if bbox is None:
+        raise ValueError("Bounding box is required; call geocode_city first.")
+    if len(bbox) != 4:
+        raise ValueError("Invalid bounding box.")
+    south, west, north, east = map(float, bbox)
+    if not (-90 <= south < north <= 90 and -180 <= west < east <= 180):
+        raise ValueError("Invalid bounding box coordinates.")
+    key, value = CATEGORIES[category]
+    bounds = ",".join(f"{coordinate:.6f}" for coordinate in bbox)
+    return (
+        "[out:json][timeout:35];\n"
+        f'nwr["{key}"="{value}"]["name"]({bounds});\n'
+        "out center 1000;\n"
+    )
+
+
+def _download(query):
+    errors = []
+    for endpoint in OVERPASS_ENDPOINTS:
+        request = Request(
+            endpoint,
+            data=urlencode({"data": query}).encode("utf-8"),
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=48) as response:
+                payload = json.load(response)
+            if not isinstance(payload, dict) or not isinstance(payload.get("elements"), list):
+                raise ValueError("Nedostaju elementi u odgovoru.")
+            if payload.get("remark"):
+                raise ValueError(str(payload["remark"]))
+            return payload["elements"]
+        except (HTTPError, URLError, TimeoutError, ValueError) as error:
+            errors.append(f"{endpoint}: {error}")
+    raise SearchError("OSM pretraga trenutno nije dostupna. " + " | ".join(errors))
 
 
 def scan(country, city, category):
     country = valid_country(country)
-    query = build_query(country, city, category)
-    request = Request(
-        ENDPOINT,
-        data=urlencode({"data": query}).encode(),
-        headers={"User-Agent": "LeadFinderAI/0.2 (OpenStreetMap lead research)"},
-    )
-    with urlopen(request, timeout=65) as response:
-        payload = json.load(response)
-    if payload.get("remark"):
-        raise RuntimeError(payload["remark"])
-    for item in payload.get("elements", []):
-        tags = item.get("tags", {})
-        name = tags.get("name", "").strip()
-        if not name:
+    city = validate(city, category)
+    bbox = geocode_city(country, city)
+    query = build_query(country, city, category, bbox)
+    elements = _download(query)
+    seen = set()
+    for item in elements:
+        tags = item.get("tags") or {}
+        name = (tags.get("name") or "").strip()
+        if not name or item.get("type") not in ("node", "way", "relation"):
             continue
         osm_id = f'{item["type"]}/{item["id"]}'
+        if osm_id in seen:
+            continue
+        seen.add(osm_id)
         website = (tags.get("website") or tags.get("contact:website") or
                    tags.get("url") or "").strip()
         yield (
-            osm_id, name, country, city.strip(), category,
+            osm_id, name, country, city, category,
             " ".join(filter(None, (tags.get("addr:street"), tags.get("addr:housenumber")))),
             tags.get("contact:phone") or tags.get("phone") or "",
             tags.get("contact:email") or tags.get("email") or "",

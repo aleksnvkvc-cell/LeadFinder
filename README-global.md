@@ -51,3 +51,19 @@ Only retain data needed for the intended work, secure local SQLite files, and re
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+## Windows GUI — global research and proposals
+
+Run the existing interface:
+
+```powershell
+python leadfinder_gui.py
+```
+
+Use the **Globalna pretraga / AI ponude** button at the top. The new window lets you choose a country, city, and industry, review business details, generate a language-aware draft, record a manually checked contact basis, approve drafts, mark companies as *Ne kontaktirati*, and export approved drafts to CSV.
+
+You can also launch the global-only window with `python leadfinder_global_gui.py`.
+
+Note: the new interface is a local Windows/Tkinter GUI, **not** a hosted web application. Searches require an active internet connection. Existing Serbia-only search is unchanged. Global records use a separate SQLite database.
+
+The GUI never sends emails. The permission checkbox records *your own verification*, not an automatic legal assessment. Export includes only verified, approved and not-blocked records. The 10-email-per-day limit discussed for future sending is **not implemented** because sending itself is not implemented.

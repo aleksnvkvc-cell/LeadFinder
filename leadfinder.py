@@ -27,39 +27,25 @@ FIELDS = ("osm_id", "name", "city", "category", "address", "phone", "email", "os
 
 
 def scan(city, category):
+    """Search Serbian firms through the shared city-bounding-box backend."""
+    from global_search import CATEGORIES as GLOBAL_CATEGORIES
+    from global_search import scan as scan_global
+
     key, value = CATEGORIES[category]
-    name = json.dumps(city, ensure_ascii=False)
-    query = f"""
-    [out:json][timeout:40];
-    area["ISO3166-1"="RS"]["admin_level"="2"]->.serbia;
-    nwr(area.serbia)["boundary"="administrative"]["name"={name}];
-    map_to_area ->.city;
-    nwr(area.city)["{key}"="{value}"]["name"];
-    out tags;
-    """
-    request = Request(
-        "https://overpass-api.de/api/interpreter",
-        data=urlencode({"data": query}).encode(),
-        headers={"User-Agent": "LeadFinderSrbija/1.0"},
+    matching = next(
+        (name for name, pair in GLOBAL_CATEGORIES.items() if pair == (key, value)),
+        None,
     )
-    with urlopen(request, timeout=65) as response:
-        result = json.load(response)
-    if result.get("remark"):
-        raise RuntimeError(result["remark"])
-    for item in result["elements"]:
-        tags = item["tags"]
-        osm_id = f'{item["type"]}/{item["id"]}'
-        if any(tags.get(field) for field in ("website", "contact:website", "url")):
+    if matching is None:
+        raise ValueError(f"Nepodržana delatnost: {category}")
+    for result in scan_global("RS", city, matching):
+        osm_id = result[0]
+        if result[8]:  # Website is listed in OSM.
             yield osm_id, None
             continue
-        row = (
-            osm_id, tags["name"], city, category,
-            " ".join(filter(None, (tags.get("addr:street"), tags.get("addr:housenumber")))),
-            tags.get("contact:phone") or tags.get("phone", ""),
-            tags.get("contact:email") or tags.get("email", ""),
-            f"https://www.openstreetmap.org/{osm_id}",
+        yield osm_id, (
+            osm_id, result[1], city, category, result[5], result[6], result[7], result[9]
         )
-        yield osm_id, row
 
 
 def save_scan(db, city, category):

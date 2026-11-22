@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlencode
 
 from leadfinder import CATEGORIES, FIELDS, csv_safe, scan
+from branding import apply_theme, header
 
 CATEGORIES["stolarija"] = ("craft", "carpenter")
 SITE = ("Potrebna provera", "Ima sajt", "Nisam našao sajt")
@@ -59,13 +60,15 @@ class LeadFinder:
         self.events = queue.Queue()
         self.selected = None
         self.rows = {}
-        root.title("LeadFinder Srbija")
+        root.title("LeadFinder AI | Srbija")
+        apply_theme(root)
         root.geometry("1060x620")
         root.minsize(760, 500)
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(1, weight=1)
+        root.rowconfigure(2, weight=1)
+        header(root, 'LeadFinder AI', 'PRONALAŽENJE KLIJENATA  •  SRBIJA I SVET').grid(row=0, column=0, sticky='ew')
         toolbar = ttk.Frame(root, padding=12)
-        toolbar.grid(sticky="ew")
+        toolbar.grid(row=1, column=0, sticky="ew")
         ttk.Label(toolbar, text="Grad ili opština").pack(side="left")
         self.city = ttk.Entry(toolbar, width=22)
         self.city.insert(0, "Beograd")
@@ -74,12 +77,12 @@ class LeadFinder:
         self.category = ttk.Combobox(toolbar, state="readonly", values=list(CATEGORIES), width=16)
         self.category.current(0)
         self.category.pack(side="left", padx=8)
-        self.search_button = ttk.Button(toolbar, text="Pretraži", command=self.start_search)
+        self.search_button = ttk.Button(toolbar, text="Pretraži", style="Accent.TButton", command=self.start_search)
         self.search_button.pack(side="left")
         ttk.Button(toolbar, text="Izvezi CSV", command=self.export).pack(side="right")
         ttk.Button(toolbar, text="Globalna pretraga / AI ponude", command=self.open_global).pack(side="right", padx=8)
         table = ttk.Frame(root, padding=(12, 0))
-        table.grid(row=1, sticky="nsew")
+        table.grid(row=2, sticky="nsew")
         names = ("Firma", "Grad", "Delatnost", "Telefon", "Provera sajta", "Kontakt")
         self.table = ttk.Treeview(table, columns=names, show="headings", selectmode="browse")
         for name in names:
@@ -91,7 +94,7 @@ class LeadFinder:
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.select)
         details = ttk.Frame(root, padding=12)
-        details.grid(row=2, sticky="ew")
+        details.grid(row=3, sticky="ew")
         details.columnconfigure(1, weight=1)
         self.info = tk.StringVar(value="Izaberi firmu iz tabele.")
         ttk.Label(details, textvariable=self.info).grid(columnspan=4, sticky="w", pady=(0, 8))
@@ -111,7 +114,7 @@ class LeadFinder:
         self.save_button = ttk.Button(details, text="Sačuvaj", command=self.save)
         self.save_button.grid(row=3, column=3, sticky="e")
         self.status = tk.StringVar(value="Izvor podataka: © OpenStreetMap contributors, preko Overpass API-ja")
-        ttk.Label(root, textvariable=self.status, padding=(12, 2, 12, 10)).grid(row=3, sticky="w")
+        ttk.Label(root, textvariable=self.status, padding=(12, 2, 12, 10)).grid(row=4, sticky="w")
         self.refresh()
 
     def refresh(self):

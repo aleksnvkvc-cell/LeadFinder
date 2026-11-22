@@ -29,6 +29,7 @@ CATEGORIES = {
     "hairdresser": ("shop", "hairdresser"),
     "restaurant": ("amenity", "restaurant"),
     "dentist": ("amenity", "dentist"),
+    "stomatolog": ("amenity", "dentist"),
     "car_repair": ("shop", "car_repair"),
     "bakery": ("shop", "bakery"),
     "beauty": ("shop", "beauty"),

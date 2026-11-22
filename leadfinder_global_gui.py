@@ -154,7 +154,8 @@ class GlobalLeadWindow(tk.Toplevel):
         try:
             with closing(self.db()) as db:
                 count = save_search(db, country, city, category)
-            self.events.put((True, (f"Pronađeno {count} firmi. OSM podaci nisu dokaz da firma nema sajt."\n                                    if count else f"0 firmi za {city} ({country}) / {category}. Probaj drugi grad ili delatnost.")))
+            self.events.put((True, (f"Pronađeno {count} firmi. OSM podaci nisu dokaz da firma nema sajt."
+                                    if count else f"0 firmi za {city} ({country}) / {category}. Probaj drugi grad ili delatnost.")))
         except Exception as error:
             self.events.put((False, str(error)))
 

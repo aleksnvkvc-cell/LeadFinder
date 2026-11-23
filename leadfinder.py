@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 CATEGORIES = {
+    "stadioni": ("leisure", "stadium"),
     "frizer": ("shop", "hairdresser"),
     "restoran": ("amenity", "restaurant"),
     "zubar": ("amenity", "dentist"),

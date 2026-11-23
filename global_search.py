@@ -26,6 +26,7 @@ LANGUAGES = {
     "FR": "fr", "NL": "nl", "IT": "it", "ES": "es",
 }
 CATEGORIES = {
+    "stadium": ("leisure", "stadium"),
     "hairdresser": ("shop", "hairdresser"),
     "restaurant": ("amenity", "restaurant"),
     "dentist": ("amenity", "dentist"),

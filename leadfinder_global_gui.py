@@ -19,6 +19,19 @@ from updates import show_update_dialog
 DB_PATH = Path.home() / "leadfinder-global.sqlite3"
 
 
+def is_web_url(url, *, https_only=False):
+    try:
+        parsed = urlsplit(url)
+        valid_port = parsed.port is None or 0 < parsed.port <= 65535
+        return bool(
+            parsed.scheme in (("https",) if https_only else ("http", "https"))
+            and parsed.hostname and parsed.username is None and parsed.password is None
+            and valid_port and not any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in url)
+        )
+    except ValueError:
+        return False
+
+
 class GlobalLeadWindow(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
@@ -98,8 +111,10 @@ class GlobalLeadWindow(tk.Toplevel):
         self.approve_button.grid(row=3, column=3, padx=4)
         self.optout_button = ttk.Button(editor, text="Ne kontaktirati", command=self.opt_out)
         self.optout_button.grid(row=4, column=3, pady=5)
-        self.demo_button = ttk.Button(editor, text="Website Preview", command=self.website_preview)
+        self.demo_button = ttk.Button(editor, text="Demo sajta / redizajn", command=self.website_preview)
         self.demo_button.grid(row=4, column=0, sticky="w")
+        self.copy_button = ttk.Button(editor, text="Kopiraj za kontakt formu", command=self.copy_outreach)
+        self.copy_button.grid(row=4, column=1, sticky="w", padx=8)
 
         self.status = tk.StringVar(value="Nijedan email neće biti automatski poslat.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
@@ -143,6 +158,8 @@ class GlobalLeadWindow(tk.Toplevel):
         for button in (self.make_button, self.preview_button, self.permission_button, self.approve_button, self.demo_button):
             button.configure(state=enabled)
         self.optout_button.configure(state="normal" if row else "disabled")
+        can_copy = row and not row[8] and row[7] == "verified" and row[9] in ("draft", "approved")
+        self.copy_button.configure(state="normal" if can_copy else "disabled")
         self.show_text("")
 
     def show_text(self, value):
@@ -196,6 +213,19 @@ class GlobalLeadWindow(tk.Toplevel):
         self.preview()
         self.status.set("Ponuda pripremljena. Email nije poslat.")
 
+    def copy_outreach(self):
+        with closing(self.db()) as db:
+            draft = db.execute("""
+                SELECT d.subject, d.body FROM outreach_drafts d
+                JOIN global_leads l USING (osm_id)
+                WHERE d.osm_id=? AND l.do_not_contact=0
+                  AND l.contact_permission='verified' AND d.status IN ('draft', 'approved')
+            """, (self.selected_id,)).fetchone()
+        if draft:
+            self.clipboard_clear()
+            self.clipboard_append("\n\n".join(draft))
+            self.status.set("Ponuda je kopirana za ručni unos u kontakt formu.")
+
     def website_preview(self):
         if not self.selected_id:
             return
@@ -204,17 +234,41 @@ class GlobalLeadWindow(tk.Toplevel):
         if not lead or lead[7]:
             return
         name, city, category, address, phone, website, language, _ = lead
+        current_url = simpledialog.askstring(
+            "Postojeći sajt", "Potvrdi ili unesi URL postojećeg sajta. Ostavi prazno za koncept novog sajta.",
+            initialvalue=website, parent=self,
+        )
+        if current_url is None:
+            return
+        current_url = current_url.strip()
+        if current_url and not is_web_url(current_url):
+            messagebox.showerror("Postojeći sajt", "Unesi pun HTTP ili HTTPS URL.", parent=self)
+            return
+        improvement = simpledialog.askstring(
+            "Predlog za firmu", "Koje konkretno poboljšanje predlažeš za ovu firmu?", parent=self,
+        )
+        if improvement is None:
+            return
+        improvement = improvement.strip()
         path = filedialog.asksaveasfilename(parent=self, defaultextension=".html", initialfile="website-preview.html", filetypes=[("HTML", "*.html")])
         if not path:
             return
         e = html.escape
         sr = language == "sr"
-        title = "Predlog novog sajta" if sr else "Website design concept"
+        if current_url:
+            title = "Predlog redizajna sajta" if sr else "Website redesign concept"
+        else:
+            title = "Predlog novog sajta" if sr else "Website design concept"
+        original_label = "Postojeći sajt" if sr else "Current website"
+        original_link = (
+            f'<p><a style="color:inherit" href="{e(current_url)}" rel="noreferrer">{original_label}</a></p>'
+            if current_url else ""
+        )
         notice = "Nezvanični demonstracioni dizajn — nije aktivan sajt firme." if sr else "Unofficial design preview — not the business's live website."
         contact = "Kontakt" if sr else "Contact"
         location = "Lokacija" if sr else "Location"
         page = f"""<!doctype html><html lang="{'sr' if sr else 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{e(name)} | {title}</title><style>
-        *{{box-sizing:border-box}}body{{margin:0;background:#f4f5f2;color:#172b2a;font:18px system-ui,sans-serif}}header,main,footer{{padding:clamp(24px,6vw,90px)}}header{{padding-block:20px;background:#fff;font-size:14px}}main{{background:#173c39;color:white;min-height:48vh}}h1{{font-size:clamp(40px,8vw,100px);line-height:1.05;margin:24px 0;overflow-wrap:anywhere}}section{{padding:40px clamp(24px,6vw,90px);display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}}article{{background:white;padding:24px;border-radius:16px;overflow-wrap:anywhere}}footer{{font-size:14px}}</style><body><header>{e(notice)}</header><main><p>{e(city)} · {e(category)}</p><h1>{e(name)}</h1><p>{title}</p></main><section><article><h2>{location}</h2><p>{e(address or city)}</p></article><article><h2>{contact}</h2><p>{e(phone or '—')}</p></article></section><footer>{e(notice)} · © OpenStreetMap contributors (business data)</footer></body></html>"""
+        *{{box-sizing:border-box}}body{{margin:0;background:#f4f5f2;color:#172b2a;font:18px system-ui,sans-serif}}header,main,footer{{padding:clamp(24px,6vw,90px)}}header{{padding-block:20px;background:#fff;font-size:14px}}main{{background:#173c39;color:white;min-height:48vh}}h1{{font-size:clamp(40px,8vw,100px);line-height:1.05;margin:24px 0;overflow-wrap:anywhere}}section{{padding:40px clamp(24px,6vw,90px);display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}}article{{background:white;padding:24px;border-radius:16px;overflow-wrap:anywhere}}footer{{font-size:14px}}</style><body><header>{e(notice)}</header><main><p>{e(city)} · {e(category)}</p><h1>{e(name)}</h1><p>{title}</p>{original_link}<p>{e(improvement)}</p></main><section><article><h2>{location}</h2><p>{e(address or city)}</p></article><article><h2>{contact}</h2><p>{e(phone or '—')}</p></article></section><footer>{e(notice)} · © OpenStreetMap contributors (business data)</footer></body></html>"""
         try:
             Path(path).write_text(page, encoding="utf-8")
         except OSError as error:
@@ -226,17 +280,14 @@ class GlobalLeadWindow(tk.Toplevel):
             self.status.set("Lokalni HTML demo je sačuvan. Nije objavljen niti poslat.")
             return
         url = url.strip()
-        try:
-            parsed = urlsplit(url)
-            valid = parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password and not any(ch.isspace() for ch in url)
-        except ValueError:
-            valid = False
-        if not valid or not self.sender.get().strip():
+        if not is_web_url(url, https_only=True) or not self.sender.get().strip():
             messagebox.showerror("Preview", "Potreban je HTTPS link i potpis.", parent=self)
             return
         sender = self.sender.get().strip()
         subject = f"Predlog sajta za {name}" if sr else f"Website concept for {name}"
         body = (f"Poštovani,\n\nPripremio sam nezvanični koncept sajta za {name}: {url}\n\nAko vam je zanimljiv, možemo razgovarati o izradi.\n\n{sender}\n\nZa prekid kontakta odgovorite Odjava." if sr else f"Hello,\n\nI prepared an unofficial website design concept for {name}: {url}\n\nIf useful, we can discuss developing it further.\n\n{sender}\n\nReply Unsubscribe if you prefer no further contact.")
+        if improvement:
+            body = body.replace(f"\n\n{sender}\n\n", f"\n\n{improvement}\n\n{sender}\n\n", 1)
         from leadfinder_global import now
         with closing(self.db()) as db, db:
             db.execute("""INSERT INTO outreach_drafts(osm_id,subject,body,status,updated_at)

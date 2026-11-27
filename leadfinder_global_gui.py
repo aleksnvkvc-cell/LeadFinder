@@ -1,5 +1,9 @@
 """Tkinter window for global LeadFinder searches and reviewed outreach drafts."""
 import csv
+import html
+import webbrowser
+from tkinter import simpledialog
+from urllib.parse import urlsplit
 import queue
 import threading
 import tkinter as tk
@@ -94,6 +98,8 @@ class GlobalLeadWindow(tk.Toplevel):
         self.approve_button.grid(row=3, column=3, padx=4)
         self.optout_button = ttk.Button(editor, text="Ne kontaktirati", command=self.opt_out)
         self.optout_button.grid(row=4, column=3, pady=5)
+        self.demo_button = ttk.Button(editor, text="Website Preview", command=self.website_preview)
+        self.demo_button.grid(row=4, column=0, sticky="w")
 
         self.status = tk.StringVar(value="Nijedan email neće biti automatski poslat.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
@@ -134,7 +140,7 @@ class GlobalLeadWindow(tk.Toplevel):
         )
         self.verified.set(bool(row and row[7] == "verified"))
         enabled = "normal" if row and not row[8] else "disabled"
-        for button in (self.make_button, self.preview_button, self.permission_button, self.approve_button):
+        for button in (self.make_button, self.preview_button, self.permission_button, self.approve_button, self.demo_button):
             button.configure(state=enabled)
         self.optout_button.configure(state="normal" if row else "disabled")
         self.show_text("")
@@ -189,6 +195,56 @@ class GlobalLeadWindow(tk.Toplevel):
         self.refresh()
         self.preview()
         self.status.set("Ponuda pripremljena. Email nije poslat.")
+
+    def website_preview(self):
+        if not self.selected_id:
+            return
+        with closing(self.db()) as db:
+            lead = db.execute("SELECT name,city,category,address,phone,website,language,do_not_contact FROM global_leads WHERE osm_id=?", (self.selected_id,)).fetchone()
+        if not lead or lead[7]:
+            return
+        name, city, category, address, phone, website, language, _ = lead
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".html", initialfile="website-preview.html", filetypes=[("HTML", "*.html")])
+        if not path:
+            return
+        e = html.escape
+        sr = language == "sr"
+        title = "Predlog novog sajta" if sr else "Website design concept"
+        notice = "Nezvanični demonstracioni dizajn — nije aktivan sajt firme." if sr else "Unofficial design preview — not the business's live website."
+        contact = "Kontakt" if sr else "Contact"
+        location = "Lokacija" if sr else "Location"
+        page = f"""<!doctype html><html lang="{'sr' if sr else 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{e(name)} | {title}</title><style>
+        *{{box-sizing:border-box}}body{{margin:0;background:#f4f5f2;color:#172b2a;font:18px system-ui,sans-serif}}header,main,footer{{padding:clamp(24px,6vw,90px)}}header{{padding-block:20px;background:#fff;font-size:14px}}main{{background:#173c39;color:white;min-height:48vh}}h1{{font-size:clamp(40px,8vw,100px);line-height:1.05;margin:24px 0;overflow-wrap:anywhere}}section{{padding:40px clamp(24px,6vw,90px);display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}}article{{background:white;padding:24px;border-radius:16px;overflow-wrap:anywhere}}footer{{font-size:14px}}</style><body><header>{e(notice)}</header><main><p>{e(city)} · {e(category)}</p><h1>{e(name)}</h1><p>{title}</p></main><section><article><h2>{location}</h2><p>{e(address or city)}</p></article><article><h2>{contact}</h2><p>{e(phone or '—')}</p></article></section><footer>{e(notice)} · © OpenStreetMap contributors (business data)</footer></body></html>"""
+        try:
+            Path(path).write_text(page, encoding="utf-8")
+        except OSError as error:
+            messagebox.showerror("Preview", str(error), parent=self)
+            return
+        webbrowser.open(Path(path).resolve().as_uri())
+        url = simpledialog.askstring("Preview link", "Opcionalno: unesi javni HTTPS link do objavljenog i proverenog demo sajta. Bez linka nema nove ponude.", parent=self)
+        if not url:
+            self.status.set("Lokalni HTML demo je sačuvan. Nije objavljen niti poslat.")
+            return
+        url = url.strip()
+        try:
+            parsed = urlsplit(url)
+            valid = parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password and not any(ch.isspace() for ch in url)
+        except ValueError:
+            valid = False
+        if not valid or not self.sender.get().strip():
+            messagebox.showerror("Preview", "Potreban je HTTPS link i potpis.", parent=self)
+            return
+        sender = self.sender.get().strip()
+        subject = f"Predlog sajta za {name}" if sr else f"Website concept for {name}"
+        body = (f"Poštovani,\n\nPripremio sam nezvanični koncept sajta za {name}: {url}\n\nAko vam je zanimljiv, možemo razgovarati o izradi.\n\n{sender}\n\nZa prekid kontakta odgovorite Odjava." if sr else f"Hello,\n\nI prepared an unofficial website design concept for {name}: {url}\n\nIf useful, we can discuss developing it further.\n\n{sender}\n\nReply Unsubscribe if you prefer no further contact.")
+        from leadfinder_global import now
+        with closing(self.db()) as db, db:
+            db.execute("""INSERT INTO outreach_drafts(osm_id,subject,body,status,updated_at)
+                SELECT osm_id,?,?,'draft',? FROM global_leads WHERE osm_id=? AND do_not_contact=0
+                ON CONFLICT(osm_id) DO UPDATE SET subject=excluded.subject,body=excluded.body,status='draft',updated_at=excluded.updated_at""", (subject, body, now(), self.selected_id))
+        self.refresh()
+        self.preview()
+        self.status.set("Preview ponuda pripremljena za ručno odobravanje.")
 
     def preview(self):
         if not self.selected_id:

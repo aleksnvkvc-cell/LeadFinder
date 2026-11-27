@@ -16,7 +16,8 @@ from global_search import CATEGORIES, COUNTRIES
 from leadfinder_global import approve, connect, make_draft, save_search
 from branding import apply_theme, header
 from updates import show_update_dialog
-from website_outreach import contact_payload, publish_preview, review_website, submit_contact
+from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
+                              publish_preview, review_website, submit_contact)
 
 DB_PATH = Path.home() / "leadfinder-global.sqlite3"
 
@@ -311,6 +312,14 @@ class GlobalLeadWindow(tk.Toplevel):
             self.status.set(f"Kontakt forma je odgovorila HTTP {status}. Proveri prijem kod firme.")
 
     def publish_demo(self, page):
+        token = os.getenv("LEADFINDER_GITHUB_PAGES_TOKEN", "").strip()
+        if token:
+            if not messagebox.askyesno(
+                "Objavi javni demo", f"Objaviti nezvanični demo u javnom repozitorijumu {PAGES_REPO}?",
+                parent=self,
+            ):
+                return None
+            return self.network_task("Objavljivanje na GitHub Pages", publish_github_preview, page, token)
         put_base = os.getenv("LEADFINDER_PREVIEW_WEBDAV_URL", "").strip()
         public_base = os.getenv("LEADFINDER_PREVIEW_PUBLIC_URL", "").strip()
         if not put_base or not public_base:

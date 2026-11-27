@@ -1,5 +1,9 @@
 """Website review, WebDAV publishing and standard HTML contact forms."""
+import base64
+import json
+import time
 import uuid
+from urllib.error import HTTPError
 from html.parser import HTMLParser
 from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -150,3 +154,44 @@ def submit_contact(target, fields):
     request = Request(target, urlencode(fields).encode("utf-8"), method="POST")
     with build_opener(NoRedirect()).open(request, timeout=12) as response:
         return response.status
+
+PAGES_REPO = "aleksnvkvc-cell/redesign-demo"
+PAGES_BASE = "https://aleksnvkvc-cell.github.io/redesign-demo/"
+
+
+def publish_github_preview(page, token):
+    filename = "preview-" + uuid.uuid4().hex + ".html"
+    payload = page.encode("utf-8")
+    request = Request(
+        f"https://api.github.com/repos/{PAGES_REPO}/contents/{filename}",
+        json.dumps({
+            "message": "Publish a redesign preview",
+            "content": base64.b64encode(payload).decode("ascii"),
+            "branch": "main",
+        }).encode("utf-8"),
+        {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+        },
+        method="PUT",
+    )
+    opener = build_opener(NoRedirect())
+    with opener.open(request, timeout=12) as response:
+        if response.status != 201:
+            raise ValueError(f"GitHub nije potvrdio kreiranje fajla (HTTP {response.status}).")
+
+    public_url = PAGES_BASE + filename
+    for attempt in range(12):
+        if attempt:
+            time.sleep(5)
+        try:
+            with opener.open(public_url, timeout=5) as response:
+                if response.read(len(payload) + 1) == payload:
+                    return public_url
+        except HTTPError as error:
+            if error.code != 404:
+                raise ValueError(f"Demo je upisan, ali Pages vraća HTTP {error.code}. {public_url}") from error
+        except OSError as error:
+            raise ValueError(f"Demo je upisan. Trenutno ne mogu da proverim link. {public_url}") from error
+    raise ValueError(f"Demo je upisan. GitHub Pages još priprema link: {public_url}")

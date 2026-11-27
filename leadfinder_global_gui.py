@@ -1,6 +1,7 @@
 """Tkinter window for global LeadFinder searches and reviewed outreach drafts."""
 import csv
 import html
+import os
 import webbrowser
 from tkinter import simpledialog
 from urllib.parse import urlsplit
@@ -15,6 +16,7 @@ from global_search import CATEGORIES, COUNTRIES
 from leadfinder_global import approve, connect, make_draft, save_search
 from branding import apply_theme, header
 from updates import show_update_dialog
+from website_outreach import contact_payload, publish_preview, review_website, submit_contact
 
 DB_PATH = Path.home() / "leadfinder-global.sqlite3"
 
@@ -115,6 +117,8 @@ class GlobalLeadWindow(tk.Toplevel):
         self.demo_button.grid(row=4, column=0, sticky="w")
         self.copy_button = ttk.Button(editor, text="Kopiraj za kontakt formu", command=self.copy_outreach)
         self.copy_button.grid(row=4, column=1, sticky="w", padx=8)
+        self.form_button = ttk.Button(editor, text="Popuni kontakt formu", command=self.contact_form)
+        self.form_button.grid(row=4, column=2, padx=4)
 
         self.status = tk.StringVar(value="Nijedan email neće biti automatski poslat.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
@@ -159,7 +163,8 @@ class GlobalLeadWindow(tk.Toplevel):
             button.configure(state=enabled)
         self.optout_button.configure(state="normal" if row else "disabled")
         can_copy = row and not row[8] and row[7] == "verified" and row[9] in ("draft", "approved")
-        self.copy_button.configure(state="normal" if can_copy else "disabled")
+        for button in (self.copy_button, self.form_button):
+            button.configure(state="normal" if can_copy else "disabled")
         self.show_text("")
 
     def show_text(self, value):
@@ -226,6 +231,99 @@ class GlobalLeadWindow(tk.Toplevel):
             self.clipboard_append("\n\n".join(draft))
             self.status.set("Ponuda je kopirana za ručni unos u kontakt formu.")
 
+    def network_task(self, label, action, *args):
+        result = queue.Queue()
+        dialog = tk.Toplevel(self)
+        dialog.title(label)
+        dialog.transient(self)
+        dialog.protocol("WM_DELETE_WINDOW", lambda: None)
+        ttk.Label(dialog, text=label + "…", padding=24).pack()
+        dialog.grab_set()
+
+        def run():
+            try:
+                result.put((True, action(*args)))
+            except Exception as error:
+                result.put((False, error))
+
+        def check():
+            if result.empty():
+                dialog.after(100, check)
+            else:
+                dialog.destroy()
+
+        threading.Thread(target=run, daemon=True).start()
+        dialog.after(100, check)
+        self.wait_window(dialog)
+        success, value = result.get()
+        if not success:
+            messagebox.showerror(label, str(value), parent=self)
+            return None
+        return value
+
+    def contact_form(self):
+        lead_id = self.selected_id
+        with closing(self.db()) as db:
+            draft = db.execute("""
+                SELECT l.website, d.subject, d.body FROM outreach_drafts d
+                JOIN global_leads l USING (osm_id)
+                WHERE d.osm_id=? AND l.do_not_contact=0
+                  AND l.contact_permission='verified' AND d.status IN ('draft', 'approved')
+            """, (lead_id,)).fetchone()
+        if not draft:
+            return
+        website, subject, body = draft
+        url = simpledialog.askstring(
+            "Kontakt forma", "Unesi HTTPS adresu kontakt stranice firme.",
+            initialvalue=website, parent=self,
+        )
+        if not url:
+            return
+        email = simpledialog.askstring("Pošiljalac", "Tvoja adresa za odgovor.", parent=self)
+        sender = self.sender.get().strip()
+        if not email or not sender:
+            return
+        email = email.strip()
+        if email.count("@") != 1 or any(not part for part in email.split("@")) or any(c.isspace() for c in email):
+            messagebox.showerror("Pošiljalac", "Unesi ispravnu adresu za odgovor.", parent=self)
+            return
+        result = self.network_task("Učitavanje kontakt forme", contact_payload, url.strip(), sender, email, subject, body)
+        if result is None:
+            return
+        target, fields = result
+        if not messagebox.askyesno(
+            "Potvrdi slanje jedne poruke",
+            f"Odredište: {target}\nPošiljalac: {sender} <{email}>\n\n{subject}\n\n{body}",
+            parent=self,
+        ):
+            return
+        with closing(self.db()) as db:
+            current = db.execute("""
+                SELECT d.subject, d.body FROM outreach_drafts d JOIN global_leads l USING (osm_id)
+                WHERE d.osm_id=? AND l.do_not_contact=0 AND l.contact_permission='verified'
+                  AND d.status IN ('draft', 'approved')
+            """, (lead_id,)).fetchone()
+        if current != (subject, body):
+            self.status.set("Ponuda ili status firme je promenjen. Ponovo pregledaj poruku.")
+            return
+        status = self.network_task("Slanje kontakt forme", submit_contact, target, fields)
+        if status is not None:
+            self.status.set(f"Kontakt forma je odgovorila HTTP {status}. Proveri prijem kod firme.")
+
+    def publish_demo(self, page):
+        put_base = os.getenv("LEADFINDER_PREVIEW_WEBDAV_URL", "").strip()
+        public_base = os.getenv("LEADFINDER_PREVIEW_PUBLIC_URL", "").strip()
+        if not put_base or not public_base:
+            return None
+        if not messagebox.askyesno(
+            "Objavi demo", f"Objaviti nezvanični demo na {public_base}?", parent=self,
+        ):
+            return None
+        return self.network_task(
+            "Objavljivanje demo stranice", publish_preview, page, put_base, public_base,
+            os.getenv("LEADFINDER_PREVIEW_AUTHORIZATION", ""),
+        )
+
     def website_preview(self):
         if not self.selected_id:
             return
@@ -244,8 +342,10 @@ class GlobalLeadWindow(tk.Toplevel):
         if current_url and not is_web_url(current_url):
             messagebox.showerror("Postojeći sajt", "Unesi pun HTTP ili HTTPS URL.", parent=self)
             return
+        suggestion = self.network_task("Procena postojećeg sajta", review_website, current_url, language == "sr") if current_url else None
         improvement = simpledialog.askstring(
-            "Predlog za firmu", "Koje konkretno poboljšanje predlažeš za ovu firmu?", parent=self,
+            "Predlog za firmu", "Proveri predlog poboljšanja i prilagodi ga firmi.",
+            initialvalue=suggestion or "", parent=self,
         )
         if improvement is None:
             return
@@ -275,7 +375,9 @@ class GlobalLeadWindow(tk.Toplevel):
             messagebox.showerror("Preview", str(error), parent=self)
             return
         webbrowser.open(Path(path).resolve().as_uri())
-        url = simpledialog.askstring("Preview link", "Opcionalno: unesi javni HTTPS link do objavljenog i proverenog demo sajta. Bez linka nema nove ponude.", parent=self)
+        url = self.publish_demo(page) or simpledialog.askstring(
+            "Preview link", "Unesi javni HTTPS link do demo sajta.", parent=self,
+        )
         if not url:
             self.status.set("Lokalni HTML demo je sačuvan. Nije objavljen niti poslat.")
             return

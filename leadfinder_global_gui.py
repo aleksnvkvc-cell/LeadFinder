@@ -1,0 +1,493 @@
+"""Tkinter window for global LeadFinder searches and reviewed outreach drafts."""
+import csv
+import html
+import os
+import webbrowser
+from tkinter import simpledialog
+from urllib.parse import urlsplit
+import queue
+import threading
+import tkinter as tk
+from contextlib import closing
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from global_search import CATEGORIES, COUNTRIES
+from leadfinder_global import approve, connect, make_draft, save_search
+from branding import apply_theme, header
+from updates import show_update_dialog
+from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
+                              publish_preview, review_website, submit_contact)
+
+DB_PATH = Path.home() / "leadfinder-global.sqlite3"
+
+
+def is_web_url(url, *, https_only=False):
+    try:
+        parsed = urlsplit(url)
+        valid_port = parsed.port is None or 0 < parsed.port <= 65535
+        return bool(
+            parsed.scheme in (("https",) if https_only else ("http", "https"))
+            and parsed.hostname and parsed.username is None and parsed.password is None
+            and valid_port and not any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in url)
+        )
+    except ValueError:
+        return False
+
+
+class GlobalLeadWindow(tk.Toplevel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("LeadFinder AI | Globalna pretraga")
+        apply_theme(self)
+        self.geometry("1100x740")
+        self.minsize(820, 560)
+        self.events = queue.Queue()
+        self.selected_id = None
+        self.rows = {}
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(2, weight=1)
+        header(self, "Global Search", "SVETSKA PRETRAGA  •  KONTAKTI  •  AI PONUDE").grid(row=0, column=0, sticky="ew")
+
+        controls = ttk.Frame(self, padding=12)
+        controls.grid(row=1, column=0, sticky="ew")
+        ttk.Label(controls, text="Država (ISO)").pack(side="left")
+        self.country = ttk.Combobox(controls, width=9, values=list(COUNTRIES), state="readonly")
+        self.country.set("RS")
+        self.country.pack(side="left", padx=6)
+        ttk.Label(controls, text="Grad").pack(side="left", padx=(8, 0))
+        self.city = ttk.Entry(controls, width=21)
+        self.city.insert(0, "Beograd")
+        self.city.pack(side="left", padx=6)
+        ttk.Label(controls, text="Delatnost").pack(side="left")
+        self.category = ttk.Combobox(controls, width=17, values=list(CATEGORIES), state="readonly")
+        self.category.set("hairdresser")
+        self.category.pack(side="left", padx=6)
+        self.scan_button = ttk.Button(controls, text="Pretraži svet", style="Accent.TButton", command=self.start_scan)
+        self.scan_button.pack(side="left", padx=6)
+        ttk.Button(controls, text="Osveži tabelu", command=self.refresh).pack(side="left")
+        ttk.Button(controls, text="Izvezi ponude", command=self.export).pack(side="right")
+        ttk.Button(controls, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
+
+        table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
+        table_frame.grid(row=2, column=0, sticky="nsew")
+        names = ("Firma", "Država", "Grad", "Delatnost", "Email", "Sajt u OSM", "Dozvola", "Ponuda")
+        self.table = ttk.Treeview(table_frame, columns=names, show="headings", selectmode="browse")
+        for name in names:
+            self.table.heading(name, text=name)
+            self.table.column(name, width=110, minwidth=75)
+        self.table.column("Firma", width=175)
+        self.table.column("Email", width=180)
+        self.table.pack(side="left", fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.table.configure(yscrollcommand=scrollbar.set)
+        self.table.bind("<<TreeviewSelect>>", self.select)
+
+        editor = ttk.LabelFrame(self, text="Ponuda za izabranu firmu (ručno odobravanje)", padding=10)
+        editor.grid(row=3, column=0, sticky="ew", padx=12, pady=4)
+        editor.columnconfigure(1, weight=1)
+        self.selected_label = tk.StringVar(value="Izaberi firmu iz tabele.")
+        ttk.Label(editor, textvariable=self.selected_label).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(editor, text="Potpis").grid(row=1, column=0, sticky="w")
+        self.sender = ttk.Entry(editor)
+        self.sender.grid(row=1, column=1, sticky="ew", padx=8)
+        self.sender.insert(0, "Moja web agencija")
+        self.make_button = ttk.Button(editor, text="Napravi ponudu", command=self.make)
+        self.make_button.grid(row=1, column=2, padx=4)
+        self.preview_button = ttk.Button(editor, text="Prikaži ponudu", command=self.preview)
+        self.preview_button.grid(row=1, column=3, padx=4)
+
+        self.preview_text = tk.Text(editor, height=8, wrap="word")
+        self.preview_text.grid(row=2, column=0, columnspan=4, sticky="ew", pady=8)
+        self.preview_text.configure(state="disabled")
+
+        self.verified = tk.BooleanVar(value=False)
+        self.permission_check = ttk.Checkbutton(
+            editor, variable=self.verified,
+            text="Potvrdio/la sam osnov za kontaktiranje ove firme (nije automatska provera)",
+        )
+        self.permission_check.grid(row=3, column=0, columnspan=2, sticky="w")
+        self.permission_button = ttk.Button(editor, text="Sačuvaj proveru", command=self.save_permission)
+        self.permission_button.grid(row=3, column=2, padx=4)
+        self.approve_button = ttk.Button(editor, text="Odobri za izvoz", command=self.approve_selected)
+        self.approve_button.grid(row=3, column=3, padx=4)
+        self.optout_button = ttk.Button(editor, text="Ne kontaktirati", command=self.opt_out)
+        self.optout_button.grid(row=4, column=3, pady=5)
+        self.demo_button = ttk.Button(editor, text="Demo sajta / redizajn", command=self.website_preview)
+        self.demo_button.grid(row=4, column=0, sticky="w")
+        self.copy_button = ttk.Button(editor, text="Kopiraj za kontakt formu", command=self.copy_outreach)
+        self.copy_button.grid(row=4, column=1, sticky="w", padx=8)
+        self.form_button = ttk.Button(editor, text="Popuni kontakt formu", command=self.contact_form)
+        self.form_button.grid(row=4, column=2, padx=4)
+
+        self.status = tk.StringVar(value="Nijedan email neće biti automatski poslat.")
+        ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
+        self.refresh()
+
+    def db(self):
+        return connect(str(DB_PATH))
+
+    def refresh(self):
+        with closing(self.db()) as db:
+            rows = db.execute("""
+                SELECT l.osm_id,l.name,l.country,l.city,l.category,l.email,
+                       l.website_status,l.contact_permission,l.do_not_contact,
+                       COALESCE(d.status,'')
+                FROM global_leads l
+                LEFT JOIN outreach_drafts d USING (osm_id)
+                ORDER BY l.updated_at DESC,l.name LIMIT 2000
+            """).fetchall()
+        self.rows = {row[0]: row for row in rows}
+        self.table.delete(*self.table.get_children())
+        for row in rows:
+            osm_id, name, country, city, category, email, site, permission, blocked, draft = row
+            self.table.insert("", "end", iid=osm_id,
+                              values=(name, country, city, category, email,
+                                      "Nije naveden" if site == "not_listed_in_osm" else "Naveden",
+                                      "Blokiran" if blocked else permission, draft))
+        if self.selected_id in self.rows:
+            self.table.selection_set(self.selected_id)
+            self.table.see(self.selected_id)
+        self.select()
+
+    def select(self, event=None):
+        selection = self.table.selection()
+        self.selected_id = selection[0] if selection else None
+        row = self.rows.get(self.selected_id)
+        self.selected_label.set(
+            f"{row[1]} · {row[2]} · {row[3]}" if row else "Izaberi firmu iz tabele."
+        )
+        self.verified.set(bool(row and row[7] == "verified"))
+        enabled = "normal" if row and not row[8] else "disabled"
+        for button in (self.make_button, self.preview_button, self.permission_button, self.approve_button, self.demo_button):
+            button.configure(state=enabled)
+        self.optout_button.configure(state="normal" if row else "disabled")
+        can_copy = row and not row[8] and row[7] == "verified" and row[9] in ("draft", "approved")
+        for button in (self.copy_button, self.form_button):
+            button.configure(state="normal" if can_copy else "disabled")
+        self.show_text("")
+
+    def show_text(self, value):
+        self.preview_text.configure(state="normal")
+        self.preview_text.delete("1.0", "end")
+        self.preview_text.insert("1.0", value)
+        self.preview_text.configure(state="disabled")
+
+    def start_scan(self):
+        city, country, category = self.city.get().strip(), self.country.get(), self.category.get()
+        if not city:
+            messagebox.showwarning("Grad", "Unesi grad.")
+            return
+        self.scan_button.configure(state="disabled")
+        self.status.set(f"Pretražujem {city}, {country}…")
+        threading.Thread(target=self.scan_worker, args=(country, city, category), daemon=True).start()
+        self.after(150, self.poll)
+
+    def scan_worker(self, country, city, category):
+        try:
+            with closing(self.db()) as db:
+                count = save_search(db, country, city, category)
+            self.events.put((True, (f"Pronađeno {count} firmi. OSM podaci nisu dokaz da firma nema sajt."
+                                    if count else f"0 firmi za {city} ({country}) / {category}. Probaj drugi grad ili delatnost.")))
+        except Exception as error:
+            self.events.put((False, str(error)))
+
+    def poll(self):
+        try:
+            success, detail = self.events.get_nowait()
+        except queue.Empty:
+            self.after(150, self.poll)
+            return
+        self.scan_button.configure(state="normal")
+        self.status.set(detail)
+        if success:
+            self.refresh()
+        else:
+            messagebox.showerror("Pretraga", detail)
+
+    def make(self):
+        if not self.selected_id:
+            return
+        try:
+            with closing(self.db()) as db:
+                make_draft(db, self.selected_id, self.sender.get())
+        except ValueError as error:
+            messagebox.showerror("Ponuda", str(error))
+            return
+        self.refresh()
+        self.preview()
+        self.status.set("Ponuda pripremljena. Email nije poslat.")
+
+    def copy_outreach(self):
+        with closing(self.db()) as db:
+            draft = db.execute("""
+                SELECT d.subject, d.body FROM outreach_drafts d
+                JOIN global_leads l USING (osm_id)
+                WHERE d.osm_id=? AND l.do_not_contact=0
+                  AND l.contact_permission='verified' AND d.status IN ('draft', 'approved')
+            """, (self.selected_id,)).fetchone()
+        if draft:
+            self.clipboard_clear()
+            self.clipboard_append("\n\n".join(draft))
+            self.status.set("Ponuda je kopirana za ručni unos u kontakt formu.")
+
+    def network_task(self, label, action, *args):
+        result = queue.Queue()
+        dialog = tk.Toplevel(self)
+        dialog.title(label)
+        dialog.transient(self)
+        dialog.protocol("WM_DELETE_WINDOW", lambda: None)
+        ttk.Label(dialog, text=label + "…", padding=24).pack()
+        dialog.grab_set()
+
+        def run():
+            try:
+                result.put((True, action(*args)))
+            except Exception as error:
+                result.put((False, error))
+
+        def check():
+            if result.empty():
+                dialog.after(100, check)
+            else:
+                dialog.destroy()
+
+        threading.Thread(target=run, daemon=True).start()
+        dialog.after(100, check)
+        self.wait_window(dialog)
+        success, value = result.get()
+        if not success:
+            messagebox.showerror(label, str(value), parent=self)
+            return None
+        return value
+
+    def contact_form(self):
+        lead_id = self.selected_id
+        with closing(self.db()) as db:
+            draft = db.execute("""
+                SELECT l.website, d.subject, d.body FROM outreach_drafts d
+                JOIN global_leads l USING (osm_id)
+                WHERE d.osm_id=? AND l.do_not_contact=0
+                  AND l.contact_permission='verified' AND d.status IN ('draft', 'approved')
+            """, (lead_id,)).fetchone()
+        if not draft:
+            return
+        website, subject, body = draft
+        url = simpledialog.askstring(
+            "Kontakt forma", "Unesi HTTPS adresu kontakt stranice firme.",
+            initialvalue=website, parent=self,
+        )
+        if not url:
+            return
+        email = simpledialog.askstring("Pošiljalac", "Tvoja adresa za odgovor.", parent=self)
+        sender = self.sender.get().strip()
+        if not email or not sender:
+            return
+        email = email.strip()
+        if email.count("@") != 1 or any(not part for part in email.split("@")) or any(c.isspace() for c in email):
+            messagebox.showerror("Pošiljalac", "Unesi ispravnu adresu za odgovor.", parent=self)
+            return
+        result = self.network_task("Učitavanje kontakt forme", contact_payload, url.strip(), sender, email, subject, body)
+        if result is None:
+            return
+        target, fields = result
+        if not messagebox.askyesno(
+            "Potvrdi slanje jedne poruke",
+            f"Odredište: {target}\nPošiljalac: {sender} <{email}>\n\n{subject}\n\n{body}",
+            parent=self,
+        ):
+            return
+        with closing(self.db()) as db:
+            current = db.execute("""
+                SELECT d.subject, d.body FROM outreach_drafts d JOIN global_leads l USING (osm_id)
+                WHERE d.osm_id=? AND l.do_not_contact=0 AND l.contact_permission='verified'
+                  AND d.status IN ('draft', 'approved')
+            """, (lead_id,)).fetchone()
+        if current != (subject, body):
+            self.status.set("Ponuda ili status firme je promenjen. Ponovo pregledaj poruku.")
+            return
+        status = self.network_task("Slanje kontakt forme", submit_contact, target, fields)
+        if status is not None:
+            self.status.set(f"Kontakt forma je odgovorila HTTP {status}. Proveri prijem kod firme.")
+
+    def publish_demo(self, page):
+        token = os.getenv("LEADFINDER_GITHUB_PAGES_TOKEN", "").strip()
+        if token:
+            if not messagebox.askyesno(
+                "Objavi javni demo", f"Objaviti nezvanični demo u javnom repozitorijumu {PAGES_REPO}?",
+                parent=self,
+            ):
+                return None
+            return self.network_task("Objavljivanje na GitHub Pages", publish_github_preview, page, token)
+        put_base = os.getenv("LEADFINDER_PREVIEW_WEBDAV_URL", "").strip()
+        public_base = os.getenv("LEADFINDER_PREVIEW_PUBLIC_URL", "").strip()
+        if not put_base or not public_base:
+            return None
+        if not messagebox.askyesno(
+            "Objavi demo", f"Objaviti nezvanični demo na {public_base}?", parent=self,
+        ):
+            return None
+        return self.network_task(
+            "Objavljivanje demo stranice", publish_preview, page, put_base, public_base,
+            os.getenv("LEADFINDER_PREVIEW_AUTHORIZATION", ""),
+        )
+
+    def website_preview(self):
+        if not self.selected_id:
+            return
+        with closing(self.db()) as db:
+            lead = db.execute("SELECT name,city,category,address,phone,website,language,do_not_contact FROM global_leads WHERE osm_id=?", (self.selected_id,)).fetchone()
+        if not lead or lead[7]:
+            return
+        name, city, category, address, phone, website, language, _ = lead
+        current_url = simpledialog.askstring(
+            "Postojeći sajt", "Potvrdi ili unesi URL postojećeg sajta. Ostavi prazno za koncept novog sajta.",
+            initialvalue=website, parent=self,
+        )
+        if current_url is None:
+            return
+        current_url = current_url.strip()
+        if current_url and not is_web_url(current_url):
+            messagebox.showerror("Postojeći sajt", "Unesi pun HTTP ili HTTPS URL.", parent=self)
+            return
+        suggestion = self.network_task("Procena postojećeg sajta", review_website, current_url, language == "sr") if current_url else None
+        improvement = simpledialog.askstring(
+            "Predlog za firmu", "Proveri predlog poboljšanja i prilagodi ga firmi.",
+            initialvalue=suggestion or "", parent=self,
+        )
+        if improvement is None:
+            return
+        improvement = improvement.strip()
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".html", initialfile="website-preview.html", filetypes=[("HTML", "*.html")])
+        if not path:
+            return
+        e = html.escape
+        sr = language == "sr"
+        if current_url:
+            title = "Predlog redizajna sajta" if sr else "Website redesign concept"
+        else:
+            title = "Predlog novog sajta" if sr else "Website design concept"
+        original_label = "Postojeći sajt" if sr else "Current website"
+        original_link = (
+            f'<p><a style="color:inherit" href="{e(current_url)}" rel="noreferrer">{original_label}</a></p>'
+            if current_url else ""
+        )
+        notice = "Nezvanični demonstracioni dizajn — nije aktivan sajt firme." if sr else "Unofficial design preview — not the business's live website."
+        contact = "Kontakt" if sr else "Contact"
+        location = "Lokacija" if sr else "Location"
+        page = f"""<!doctype html><html lang="{'sr' if sr else 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>{e(name)} | {title}</title><style>
+        *{{box-sizing:border-box}}body{{margin:0;background:#f4f5f2;color:#172b2a;font:18px system-ui,sans-serif}}header,main,footer{{padding:clamp(24px,6vw,90px)}}header{{padding-block:20px;background:#fff;font-size:14px}}main{{background:#173c39;color:white;min-height:48vh}}h1{{font-size:clamp(40px,8vw,100px);line-height:1.05;margin:24px 0;overflow-wrap:anywhere}}section{{padding:40px clamp(24px,6vw,90px);display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}}article{{background:white;padding:24px;border-radius:16px;overflow-wrap:anywhere}}footer{{font-size:14px}}</style><body><header>{e(notice)}</header><main><p>{e(city)} · {e(category)}</p><h1>{e(name)}</h1><p>{title}</p>{original_link}<p>{e(improvement)}</p></main><section><article><h2>{location}</h2><p>{e(address or city)}</p></article><article><h2>{contact}</h2><p>{e(phone or '—')}</p></article></section><footer>{e(notice)} · © OpenStreetMap contributors (business data)</footer></body></html>"""
+        try:
+            Path(path).write_text(page, encoding="utf-8")
+        except OSError as error:
+            messagebox.showerror("Preview", str(error), parent=self)
+            return
+        webbrowser.open(Path(path).resolve().as_uri())
+        url = self.publish_demo(page) or simpledialog.askstring(
+            "Preview link", "Unesi javni HTTPS link do demo sajta.", parent=self,
+        )
+        if not url:
+            self.status.set("Lokalni HTML demo je sačuvan. Nije objavljen niti poslat.")
+            return
+        url = url.strip()
+        if not is_web_url(url, https_only=True) or not self.sender.get().strip():
+            messagebox.showerror("Preview", "Potreban je HTTPS link i potpis.", parent=self)
+            return
+        sender = self.sender.get().strip()
+        subject = f"Predlog sajta za {name}" if sr else f"Website concept for {name}"
+        body = (f"Poštovani,\n\nPripremio sam nezvanični koncept sajta za {name}: {url}\n\nAko vam je zanimljiv, možemo razgovarati o izradi.\n\n{sender}\n\nZa prekid kontakta odgovorite Odjava." if sr else f"Hello,\n\nI prepared an unofficial website design concept for {name}: {url}\n\nIf useful, we can discuss developing it further.\n\n{sender}\n\nReply Unsubscribe if you prefer no further contact.")
+        if improvement:
+            body = body.replace(f"\n\n{sender}\n\n", f"\n\n{improvement}\n\n{sender}\n\n", 1)
+        from leadfinder_global import now
+        with closing(self.db()) as db, db:
+            db.execute("""INSERT INTO outreach_drafts(osm_id,subject,body,status,updated_at)
+                SELECT osm_id,?,?,'draft',? FROM global_leads WHERE osm_id=? AND do_not_contact=0
+                ON CONFLICT(osm_id) DO UPDATE SET subject=excluded.subject,body=excluded.body,status='draft',updated_at=excluded.updated_at""", (subject, body, now(), self.selected_id))
+        self.refresh()
+        self.preview()
+        self.status.set("Preview ponuda pripremljena za ručno odobravanje.")
+
+    def preview(self):
+        if not self.selected_id:
+            return
+        with closing(self.db()) as db:
+            row = db.execute(
+                "SELECT subject,body,status FROM outreach_drafts WHERE osm_id=?",
+                (self.selected_id,),
+            ).fetchone()
+        self.show_text(f"Naslov: {row[0]}\nStatus: {row[2]}\n\n{row[1]}" if row else "Ponuda još nije kreirana.")
+
+    def save_permission(self):
+        if not self.selected_id:
+            return
+        if not self.verified.get():
+            messagebox.showinfo("Provera", "Potvrdi proveru pre označavanja dozvole.")
+            return
+        if not messagebox.askyesno("Potvrda", "Da li si samostalno proverio/la pravni osnov za kontaktiranje ovog primaoca?"):
+            return
+        with closing(self.db()) as db, db:
+            db.execute("UPDATE global_leads SET contact_permission='verified' WHERE osm_id=? AND do_not_contact=0",
+                       (self.selected_id,))
+        self.refresh()
+        self.status.set("Ručna provera zabeležena. Nije izvršena automatska pravna validacija.")
+
+    def approve_selected(self):
+        if not self.selected_id:
+            return
+        try:
+            with closing(self.db()) as db:
+                approve(db, self.selected_id)
+        except ValueError as error:
+            messagebox.showerror("Odobrenje", str(error))
+            return
+        self.refresh()
+        self.status.set("Ponuda je odobrena za izvoz, ali nije poslata.")
+
+    def opt_out(self):
+        if not self.selected_id:
+            return
+        with closing(self.db()) as db, db:
+            db.execute("UPDATE global_leads SET do_not_contact=1 WHERE osm_id=?", (self.selected_id,))
+            db.execute("UPDATE outreach_drafts SET status='blocked' WHERE osm_id=?", (self.selected_id,))
+        self.refresh()
+        self.status.set("Firma označena kao 'Ne kontaktirati'.")
+
+    def export(self):
+        path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="leadfinder-ponude.csv",
+                                            filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            with closing(self.db()) as db, open(path, "w", newline="", encoding="utf-8-sig") as output:
+                writer = csv.writer(output)
+                writer.writerow(("Firma", "Email", "Naslov", "Poruka"))
+                for row in db.execute("""
+                    SELECT l.name,l.email,d.subject,d.body
+                    FROM outreach_drafts d JOIN global_leads l USING(osm_id)
+                    WHERE d.status='approved' AND l.do_not_contact=0
+                          AND l.contact_permission='verified' AND l.email <> ''
+                    ORDER BY l.name
+                """):
+                    writer.writerow([csv_safe(x) for x in row])
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Izvoz", str(error))
+            return
+        self.status.set("Izvezene su samo odobrene ponude. Nijedna nije poslata.")
+
+
+def csv_safe(value):
+    value = str(value or "")
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+
+
+def open_global_window(parent):
+    GlobalLeadWindow(parent)
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    root.withdraw()
+    window = GlobalLeadWindow(root)
+    window.protocol("WM_DELETE_WINDOW", root.destroy)
+    root.mainloop()

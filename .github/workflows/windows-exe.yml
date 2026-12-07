@@ -2,7 +2,9 @@ name: Windows EXE
 on:
   push:
     branches:
+      - main
       - feature/global-search-outreach
+      - feature/website-redesign-preview
   workflow_dispatch:
 jobs:
   build:
@@ -26,3 +28,4 @@ jobs:
           path: dist/LeadFinder-AI.exe
           if-no-files-found: error
           retention-days: 30
+

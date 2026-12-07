@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 REPOSITORY = "aleksnvkvc-cell/LeadFinder"
-BRANCH = "feature/global-search-outreach"
+BRANCH = "main"
 BUILDS_URL = f"https://github.com/{REPOSITORY}/actions/workflows/windows-exe.yml"
 API_URL = (
     f"https://api.github.com/repos/{REPOSITORY}/actions/workflows/"
@@ -94,3 +94,4 @@ def show_update_dialog(parent):
             pass
 
     threading.Thread(target=worker, daemon=True).start()
+

@@ -35,7 +35,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(ttk.Style(root).lookup("Accent.TButton", "background"), branding.GOLD)
                 self.assertGreater(local.search_button.winfo_width(), 1)
                 self.assertGreater(window.scan_button.winfo_width(), 1)
-                self.assertGreater(window.table.winfo_height(), 1)
+                self.assertGreaterEqual(window.table.winfo_height(), 64)
                 self.assertIn("stomatolog", local.category.cget("values"))
                 self.assertEqual(window.category.get(), "stomatolog")
                 self.assertTrue(window.prospects_only.get())

@@ -41,7 +41,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.title("LeadFinder AI | Globalna pretraga")
         apply_theme(self)
         self.geometry("1100x740")
-        self.minsize(820, 560)
+        self.minsize(820, 680)
         self.events = queue.Queue()
         self.selected_id = None
         self.rows = {}
@@ -109,7 +109,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.preview_button = ttk.Button(editor, text="Prikaži ponudu", command=self.preview)
         self.preview_button.grid(row=1, column=3, padx=4)
 
-        self.preview_text = tk.Text(editor, height=7, wrap="word", bg=SURFACE, fg=INK,
+        self.preview_text = tk.Text(editor, height=5, wrap="word", bg=SURFACE, fg=INK,
                                     selectbackground=GOLD, selectforeground=BACKGROUND,
                                     relief="flat", padx=10, pady=8, font=("Segoe UI", 10))
         self.preview_text.grid(row=2, column=0, columnspan=4, sticky="ew", pady=8)

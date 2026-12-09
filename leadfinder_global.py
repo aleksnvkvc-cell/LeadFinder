@@ -81,6 +81,25 @@ def save_search(db, country, city, category):
     return len(rows)
 
 
+def list_leads(db, *, search=None, prospects_only=False):
+    """Return saved leads, prioritizing firms with a contact and no listed site."""
+    country, city, category = search or (None, None, None)
+    return db.execute("""
+        SELECT l.osm_id, l.name, l.country, l.city, l.category, l.email,
+               l.website_status, l.contact_permission, l.do_not_contact,
+               COALESCE(d.status, ''), l.phone
+        FROM global_leads l
+        LEFT JOIN outreach_drafts d USING (osm_id)
+        WHERE (? IS NULL OR (l.country = ? AND l.city = ? COLLATE NOCASE AND l.category = ?))
+          AND (NOT ? OR (l.website_status = 'not_listed_in_osm' AND l.do_not_contact = 0))
+        ORDER BY l.do_not_contact,
+                 l.website_status <> 'not_listed_in_osm',
+                 trim(l.email) = '' AND trim(l.phone) = '',
+                 l.updated_at DESC, l.name COLLATE NOCASE, l.osm_id
+        LIMIT 2000
+    """, (country, country, city, category, prospects_only)).fetchall()
+
+
 def make_draft(db, osm_id, sender):
     lead = db.execute("""
       SELECT name, language, website_status, do_not_contact

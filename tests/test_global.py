@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from global_search import build_query, valid_country, scan as global_scan
-from leadfinder_global import connect, make_draft, approve, save_search
+from leadfinder_global import connect, list_leads, make_draft, approve, save_search
 
 
 class GlobalLeadTests(unittest.TestCase):
@@ -54,6 +54,30 @@ class GlobalLeadTests(unittest.TestCase):
             save_search(self.db, "GB", "London", "dentist")
         result = self.db.execute("SELECT contact_permission FROM global_leads").fetchone()
         self.assertEqual(result[0], "verified")
+
+
+    def test_prospects_prioritize_contacts_and_respect_scope(self):
+        def lead(osm_id, name, city, phone="", website=""):
+            return (osm_id, name, "GB", city, "dentist", "", phone, "", website,
+                    "", "en", "listed" if website else "not_listed_in_osm")
+
+        records = [
+            lead("node/2", "A No contact", "London"),
+            lead("node/3", "B Phone", "London", phone="020 5555 0100"),
+            lead("node/4", "C Website", "London", website="https://example.org"),
+            lead("node/5", "D Other city", "York"),
+            lead("node/6", "E Blocked", "London", phone="020 5555 0101"),
+        ]
+        with patch("leadfinder_global.scan", return_value=iter(records)):
+            save_search(self.db, "GB", "London", "dentist")
+        with self.db:
+            self.db.execute("UPDATE global_leads SET do_not_contact = 1 WHERE osm_id = 'node/6'")
+        scope = ("GB", "london", "dentist")
+        prospects = list_leads(self.db, search=scope, prospects_only=True)
+        self.assertEqual([row[0] for row in prospects], ["node/3", "node/2"])
+        self.assertEqual(prospects[0][10], "020 5555 0100")
+        all_results = list_leads(self.db, search=scope)
+        self.assertEqual([row[0] for row in all_results], ["node/3", "node/2", "node/4", "node/6"])
 
 
     def test_query_uses_bbox(self):

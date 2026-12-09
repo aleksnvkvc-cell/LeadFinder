@@ -1,4 +1,4 @@
-"""Create a compact blue/gold LeadFinder LF icon (ICO + PNG) for Windows builds.
+"""Create a compact black/gold LeadFinder LF icon (ICO + PNG) for Windows builds.
 
 Requires Pillow: python -m pip install pillow
 """
@@ -28,15 +28,14 @@ def build():
     width = 512
     im = Image.new("RGBA", (width, width), (0, 0, 0, 0))
     draw = ImageDraw.Draw(im)
-    draw.rounded_rectangle((9, 9, 503, 503), radius=104, fill="#061735", outline="#E9B94D", width=21)
-    draw.rounded_rectangle((34, 34, 478, 478), radius=86, outline="#1465C4", width=11)
+    draw.rounded_rectangle((9, 9, 503, 503), radius=104, fill="#141311", outline="#E9B94D", width=21)
     # LF lettering: bold, high contrast, still clear as a small taskbar icon.
     lf = font(265)
     bounds = draw.textbbox((0, 0), "LF", font=lf, stroke_width=0)
     text_width = bounds[2] - bounds[0]
     x = (width - text_width) / 2 - bounds[0]
     y = (width - (bounds[3] - bounds[1])) / 2 - bounds[1] - 12
-    draw.text((x, y), "L", font=lf, fill="#F3F7FF")
+    draw.text((x, y), "L", font=lf, fill="#FFF3D6")
     left_width = draw.textlength("L", font=lf)
     draw.text((x + left_width - 8, y), "F", font=lf, fill="#F1BA44")
     draw.arc((53, 285, 472, 466), 5, 177, fill="#E9B94D", width=15)

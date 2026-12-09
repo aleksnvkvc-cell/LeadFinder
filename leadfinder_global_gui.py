@@ -13,8 +13,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from global_search import CATEGORIES, COUNTRIES
-from leadfinder_global import approve, connect, make_draft, save_search
-from branding import apply_theme, header
+from leadfinder_global import approve, connect, list_leads, make_draft, save_search
+from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
 from updates import show_update_dialog
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
                               publish_preview, review_website, submit_contact)
@@ -45,9 +45,10 @@ class GlobalLeadWindow(tk.Toplevel):
         self.events = queue.Queue()
         self.selected_id = None
         self.rows = {}
+        self.active_search = None
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
-        header(self, "Global Search", "SVETSKA PRETRAGA  •  KONTAKTI  •  AI PONUDE").grid(row=0, column=0, sticky="ew")
+        header(self, "Globalna pretraga", "Potencijalni klijenti za izradu i redizajn sajtova").grid(row=0, column=0, sticky="ew")
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
@@ -63,27 +64,35 @@ class GlobalLeadWindow(tk.Toplevel):
         self.city.pack(side="left", padx=6)
         ttk.Label(controls, text="Delatnost").pack(side="left")
         self.category = ttk.Combobox(controls, width=17, values=list(CATEGORIES), state="readonly")
-        self.category.set("hairdresser")
+        self.category.set("stomatolog")
         self.category.pack(side="left", padx=6)
-        self.scan_button = ttk.Button(controls, text="Pretraži svet", style="Accent.TButton", command=self.start_scan)
+        self.scan_button = ttk.Button(controls, text="Pronađi firme", style="Accent.TButton", command=self.start_scan)
         self.scan_button.pack(side="left", padx=6)
-        ttk.Button(actions, text="Osveži tabelu", command=self.refresh).pack(side="left")
+        self.prospects_only = tk.BooleanVar(value=True)
+        ttk.Checkbutton(actions, text="Bez sajta u OSM-u", variable=self.prospects_only,
+                        command=self.refresh).pack(side="left")
+        ttk.Button(actions, text="Sve sačuvane pretrage", command=self.show_saved).pack(side="left", padx=8)
         ttk.Button(actions, text="Izvezi ponude", command=self.export).pack(side="right")
         ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
 
         table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
         table_frame.grid(row=2, column=0, sticky="nsew")
-        names = ("Firma", "Država", "Grad", "Delatnost", "Email", "Sajt u OSM", "Dozvola", "Ponuda")
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+        names = ("Firma", "Država", "Grad", "Delatnost", "Kontakt", "Sajt u OSM", "Dozvola", "Ponuda")
         self.table = ttk.Treeview(table_frame, columns=names, show="headings", selectmode="browse")
         for name in names:
             self.table.heading(name, text=name)
             self.table.column(name, width=110, minwidth=75)
         self.table.column("Firma", width=175)
-        self.table.column("Email", width=180)
-        self.table.pack(side="left", fill="both", expand=True)
+        self.table.column("Kontakt", width=195)
+        self.table.column("Država", width=72, minwidth=65)
+        self.table.grid(row=0, column=0, sticky="nsew")
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
-        scrollbar.pack(side="right", fill="y")
-        self.table.configure(yscrollcommand=scrollbar.set)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.table.configure(yscrollcommand=scrollbar.set, xscrollcommand=horizontal.set)
         self.table.bind("<<TreeviewSelect>>", self.select)
 
         editor = ttk.LabelFrame(self, text="Ponuda za izabranu firmu (ručno odobravanje)", padding=10)
@@ -100,7 +109,9 @@ class GlobalLeadWindow(tk.Toplevel):
         self.preview_button = ttk.Button(editor, text="Prikaži ponudu", command=self.preview)
         self.preview_button.grid(row=1, column=3, padx=4)
 
-        self.preview_text = tk.Text(editor, height=8, wrap="word")
+        self.preview_text = tk.Text(editor, height=7, wrap="word", bg=SURFACE, fg=INK,
+                                    selectbackground=GOLD, selectforeground=BACKGROUND,
+                                    relief="flat", padx=10, pady=8, font=("Segoe UI", 10))
         self.preview_text.grid(row=2, column=0, columnspan=4, sticky="ew", pady=8)
         self.preview_text.configure(state="disabled")
 
@@ -123,29 +134,31 @@ class GlobalLeadWindow(tk.Toplevel):
         self.form_button = ttk.Button(editor, text="Popuni kontakt formu", command=self.contact_form)
         self.form_button.grid(row=4, column=2, padx=4)
 
-        self.status = tk.StringVar(value="Nijedan email neće biti automatski poslat.")
+        self.results = tk.StringVar()
+        ttk.Label(table_frame, textvariable=self.results, style="Muted.TLabel").grid(
+            row=2, column=0, sticky="w", pady=(5, 0))
+        self.status = tk.StringVar(value="Izaberi grad i delatnost za pretragu.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
         self.refresh()
 
     def db(self):
         return connect(str(DB_PATH))
 
+    def show_saved(self):
+        self.active_search = None
+        self.refresh()
+
     def refresh(self):
         with closing(self.db()) as db:
-            rows = db.execute("""
-                SELECT l.osm_id,l.name,l.country,l.city,l.category,l.email,
-                       l.website_status,l.contact_permission,l.do_not_contact,
-                       COALESCE(d.status,'')
-                FROM global_leads l
-                LEFT JOIN outreach_drafts d USING (osm_id)
-                ORDER BY l.updated_at DESC,l.name LIMIT 2000
-            """).fetchall()
+            rows = list_leads(db, search=self.active_search, prospects_only=self.prospects_only.get())
+        scope = " · ".join(self.active_search) if self.active_search else "Sve sačuvane pretrage"
+        self.results.set(f"{scope}  |  Prikazano firmi: {len(rows)}")
         self.rows = {row[0]: row for row in rows}
         self.table.delete(*self.table.get_children())
         for row in rows:
-            osm_id, name, country, city, category, email, site, permission, blocked, draft = row
+            osm_id, name, country, city, category, email, site, permission, blocked, draft, phone = row
             self.table.insert("", "end", iid=osm_id,
-                              values=(name, country, city, category, email,
+                              values=(name, country, city, category, email or phone or "—",
                                       "Nije naveden" if site == "not_listed_in_osm" else "Naveden",
                                       "Blokiran" if blocked else permission, draft))
         if self.selected_id in self.rows:
@@ -158,12 +171,14 @@ class GlobalLeadWindow(tk.Toplevel):
         self.selected_id = selection[0] if selection else None
         row = self.rows.get(self.selected_id)
         self.selected_label.set(
-            f"{row[1]} · {row[2]} · {row[3]}" if row else "Izaberi firmu iz tabele."
+            " · ".join(value for value in (row[1], row[2], row[3], row[5], row[10]) if value)
+            if row else "Izaberi firmu iz tabele."
         )
         self.verified.set(bool(row and row[7] == "verified"))
         enabled = "normal" if row and not row[8] else "disabled"
-        for button in (self.make_button, self.preview_button, self.permission_button, self.approve_button, self.demo_button):
+        for button in (self.preview_button, self.permission_button, self.approve_button, self.demo_button):
             button.configure(state=enabled)
+        self.make_button.configure(state=enabled if row and row[6] == "not_listed_in_osm" else "disabled")
         self.optout_button.configure(state="normal" if row else "disabled")
         can_copy = row and not row[8] and row[7] == "verified" and row[9] in ("draft", "approved")
         for button in (self.copy_button, self.form_button):
@@ -190,20 +205,22 @@ class GlobalLeadWindow(tk.Toplevel):
         try:
             with closing(self.db()) as db:
                 count = save_search(db, country, city, category)
-            self.events.put((True, (f"Pronađeno {count} firmi. OSM podaci nisu dokaz da firma nema sajt."
-                                    if count else f"0 firmi za {city} ({country}) / {category}. Probaj drugi grad ili delatnost.")))
+            message = (f"Pronađeno {count} firmi. Proveri da li firma već ima sajt."
+                       if count else f"Nema novih rezultata za {city} ({country}) / {category}.")
+            self.events.put(((country, city, category), message))
         except Exception as error:
-            self.events.put((False, str(error)))
+            self.events.put((None, str(error)))
 
     def poll(self):
         try:
-            success, detail = self.events.get_nowait()
+            search, detail = self.events.get_nowait()
         except queue.Empty:
             self.after(150, self.poll)
             return
         self.scan_button.configure(state="normal")
         self.status.set(detail)
-        if success:
+        if search is not None:
+            self.active_search = search
             self.refresh()
         else:
             messagebox.showerror("Pretraga", detail)

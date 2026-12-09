@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlencode
 
 from leadfinder import CATEGORIES, FIELDS, csv_safe, scan
-from branding import apply_theme, header
+from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
 from updates import show_update_dialog
 
 CATEGORIES["stolarija"] = ("craft", "carpenter")
@@ -67,7 +67,7 @@ class LeadFinder:
         root.minsize(760, 500)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
-        header(root, 'LeadFinder AI', 'PRONALAŽENJE KLIJENATA  •  SRBIJA I SVET').grid(row=0, column=0, sticky='ew')
+        header(root, 'LeadFinder AI', 'Pretraga firmi u Srbiji').grid(row=0, column=0, sticky='ew')
         toolbar = ttk.Frame(root, padding=12)
         toolbar.grid(row=1, column=0, sticky="ew")
         actions = ttk.Frame(toolbar, padding=(0, 8, 0, 0))
@@ -84,7 +84,7 @@ class LeadFinder:
         self.search_button.pack(side="left")
         ttk.Button(actions, text="Izvezi CSV", command=self.export).pack(side="right")
         ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self.root)).pack(side="right", padx=5)
-        ttk.Button(actions, text="Globalna pretraga / AI ponude", command=self.open_global).pack(side="right", padx=8)
+        ttk.Button(actions, text="Globalna pretraga", command=self.open_global).pack(side="right", padx=8)
         table = ttk.Frame(root, padding=(12, 0))
         table.grid(row=2, sticky="nsew")
         names = ("Firma", "Grad", "Delatnost", "Telefon", "Provera sajta", "Kontakt")
@@ -109,7 +109,9 @@ class LeadFinder:
         self.contact = ttk.Combobox(details, values=CONTACT, state="readonly")
         self.contact.grid(row=1, column=3, sticky="w", padx=8)
         ttk.Label(details, text="Beleške").grid(row=2, column=0, sticky="nw", pady=8)
-        self.notes = tk.Text(details, height=3, wrap="word")
+        self.notes = tk.Text(details, height=3, wrap="word", bg=SURFACE, fg=INK,
+                             insertbackground=GOLD, selectbackground=GOLD, selectforeground=BACKGROUND,
+                             relief="flat", padx=10, pady=6, font=("Segoe UI", 10))
         self.notes.grid(row=2, column=1, columnspan=3, sticky="ew", padx=8, pady=8)
         self.google = ttk.Button(details, text="Potraži sajt", command=self.open_search)
         self.google.grid(row=3, column=0, sticky="w")

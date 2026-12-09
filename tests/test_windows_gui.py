@@ -1,0 +1,43 @@
+"""Exercise both desktop windows with temporary databases on Windows."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows desktop test")
+class DesktopTests(unittest.TestCase):
+    def test_search_windows_use_dark_theme_and_open_at_minimum_size(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        import branding
+        import leadfinder_global_gui as global_gui
+        import leadfinder_gui as local_gui
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            with patch.object(local_gui, "DATA", directory / "local"), \
+                 patch.object(global_gui, "DB_PATH", directory / "global.sqlite3"):
+                local_gui.initialize()
+                local = local_gui.LeadFinder(root)
+                local.open_global()
+                window = next(child for child in root.winfo_children()
+                              if isinstance(child, global_gui.GlobalLeadWindow))
+                for screen in (root, window):
+                    width, height = screen.minsize()
+                    screen.geometry(f"{width}x{height}")
+                root.update()
+                self.assertEqual(root.cget("background"), branding.BACKGROUND)
+                self.assertEqual(ttk.Style(root).lookup("Accent.TButton", "background"), branding.GOLD)
+                self.assertGreater(local.search_button.winfo_width(), 1)
+                self.assertGreater(window.scan_button.winfo_width(), 1)
+                self.assertGreater(window.table.winfo_height(), 1)
+                self.assertIn("stomatolog", local.category.cget("values"))
+                self.assertEqual(window.category.get(), "stomatolog")
+                self.assertTrue(window.prospects_only.get())
+                window.show_saved()
+                self.assertIn("Prikazano firmi: 0", window.results.get())

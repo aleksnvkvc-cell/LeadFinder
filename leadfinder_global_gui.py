@@ -51,6 +51,8 @@ class GlobalLeadWindow(tk.Toplevel):
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
+        actions = ttk.Frame(controls, padding=(0, 8, 0, 0))
+        actions.pack(side="bottom", fill="x")
         ttk.Label(controls, text="Država (ISO)").pack(side="left")
         self.country = ttk.Combobox(controls, width=9, values=list(COUNTRIES), state="readonly")
         self.country.set("RS")
@@ -65,9 +67,9 @@ class GlobalLeadWindow(tk.Toplevel):
         self.category.pack(side="left", padx=6)
         self.scan_button = ttk.Button(controls, text="Pretraži svet", style="Accent.TButton", command=self.start_scan)
         self.scan_button.pack(side="left", padx=6)
-        ttk.Button(controls, text="Osveži tabelu", command=self.refresh).pack(side="left")
-        ttk.Button(controls, text="Izvezi ponude", command=self.export).pack(side="right")
-        ttk.Button(controls, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
+        ttk.Button(actions, text="Osveži tabelu", command=self.refresh).pack(side="left")
+        ttk.Button(actions, text="Izvezi ponude", command=self.export).pack(side="right")
+        ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
 
         table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
         table_frame.grid(row=2, column=0, sticky="nsew")

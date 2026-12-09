@@ -16,6 +16,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Compile application
-        run: python -m compileall -q leadfinder.py leadfinder_gui.py global_search.py leadfinder_global.py leadfinder_global_gui.py
+        run: python -m compileall -q .
       - name: Run unit tests
         run: python -m unittest discover -s tests -v

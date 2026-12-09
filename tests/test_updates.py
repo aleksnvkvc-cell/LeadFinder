@@ -55,6 +55,16 @@ class UpdatesTests(unittest.TestCase):
         )
         self.assertEqual(result[0], "update_available")
 
+    def test_malformed_github_payload_reports_error(self):
+        for payload in ([], {"workflow_runs": {}}, {"workflow_runs": [None]},
+                        {"workflow_runs": [{"head_sha": None}]}):
+            with self.subTest(payload=payload):
+                result = updates.check_for_updates(
+                    token="test", current_sha="a" * 40,
+                    opener=lambda *args, **kwargs: FakeResponse(payload),
+                )
+                self.assertEqual(result[0], "error")
+
     def test_unauthorized_token(self):
         def unauthorized(*args, **kwargs):
             raise HTTPError(updates.API_URL, 401, "Unauthorized", {}, None)

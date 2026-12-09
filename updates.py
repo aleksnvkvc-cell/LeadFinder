@@ -46,12 +46,16 @@ def check_for_updates(token=None, current_sha=None, opener=urlopen):
         request = Request(API_URL, headers=headers)
         with opener(request, timeout=15) as response:
             payload = json.load(response)
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid workflow response")
         runs = payload.get("workflow_runs", [])
+        if not isinstance(runs, list) or (runs and not isinstance(runs[0], dict)):
+            raise ValueError("Invalid workflow runs")
         if not runs:
             return ("unknown", BUILDS_URL, "Još nema uspešnih Windows verzija na GitHub-u.")
         run = runs[0]
         sha = run.get("head_sha", "")
-        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
             return ("error", BUILDS_URL, "GitHub nije vratio ispravan identifikator verzije.")
         link = run.get("html_url", BUILDS_URL)
         if not isinstance(link, str) or not link.startswith(
@@ -77,21 +81,38 @@ def show_update_dialog(parent):
     import threading
     from tkinter import messagebox
 
-    def worker():
-        result = check_for_updates()
+    from queue import Empty, Queue
 
-        def present():
-            status, link, message = result
-            if status in ("update_available", "authentication_needed", "unknown", "error"):
-                if messagebox.askyesno("LeadFinder AI – Check for Updates",
-                                       message + "\n\nOtvoriti GitHub u pregledaču?", parent=parent):
-                    webbrowser.open(link)
-            else:
-                messagebox.showinfo("LeadFinder AI – Check for Updates", message, parent=parent)
+    results = Queue(maxsize=1)
+
+    def present():
         try:
-            parent.after(0, present)
-        except RuntimeError:
-            pass
+            status, link, message = results.get_nowait()
+        except Empty:
+            schedule()
+            return
+        parent.unbind("<Destroy>", binding)
+        if status == "up_to_date":
+            messagebox.showinfo("LeadFinder AI – Check for Updates", message, parent=parent)
+        elif messagebox.askyesno("LeadFinder AI – Check for Updates",
+                                 message + "\n\nOtvoriti GitHub u pregledaču?", parent=parent):
+            webbrowser.open(link)
 
-    threading.Thread(target=worker, daemon=True).start()
+    # Associate the timer with the root and cancel it when this window closes.
+    def poll():
+        nonlocal timer
+        timer = None
+        present()
 
+    def schedule():
+        nonlocal timer
+        timer = parent.after(100, poll)
+
+    def cancel(event):
+        if event.widget is parent and timer is not None:
+            parent.after_cancel(timer)
+
+    timer = None
+    binding = parent.bind("<Destroy>", cancel, add="+")
+    threading.Thread(target=lambda: results.put(check_for_updates()), daemon=True).start()
+    schedule()

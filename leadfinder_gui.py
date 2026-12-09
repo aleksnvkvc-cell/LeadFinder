@@ -66,7 +66,7 @@ class LeadFinder:
         root.geometry("1060x620")
         root.minsize(760, 500)
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(2), weight=1)
+        root.rowconfigure(2, weight=1)
         header(root, 'LeadFinder AI', 'PRONALAŽENJE KLIJENATA  •  SRBIJA I SVET').grid(row=0, column=0, sticky='ew')
         toolbar = ttk.Frame(root, padding=12)
         toolbar.grid(row=1, column=0, sticky="ew")

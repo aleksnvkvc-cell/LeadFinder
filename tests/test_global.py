@@ -1,3 +1,5 @@
+import csv
+import io
 import sqlite3
 import tempfile
 import unittest
@@ -5,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from global_search import build_query, valid_country, scan as global_scan
-from leadfinder_global import connect, list_leads, make_draft, approve, save_search
+from leadfinder_global import connect, list_leads, make_draft, approve, parse_cities, save_search, write_leads_csv
 
 
 class GlobalLeadTests(unittest.TestCase):
@@ -72,12 +74,31 @@ class GlobalLeadTests(unittest.TestCase):
             save_search(self.db, "GB", "London", "dentist")
         with self.db:
             self.db.execute("UPDATE global_leads SET do_not_contact = 1 WHERE osm_id = 'node/6'")
-        scope = ("GB", "london", "dentist")
+        scope = ("GB", ("london",), "dentist")
         prospects = list_leads(self.db, search=scope, prospects_only=True)
         self.assertEqual([row[0] for row in prospects], ["node/3", "node/2"])
         self.assertEqual(prospects[0][10], "020 5555 0100")
         all_results = list_leads(self.db, search=scope)
         self.assertEqual([row[0] for row in all_results], ["node/3", "node/2", "node/4", "node/6"])
+        multi_scope = ("GB", ("London", "York"), "dentist")
+        multi = list_leads(self.db, search=multi_scope, prospects_only=True)
+        self.assertEqual([row[0] for row in multi], ["node/3", "node/2", "node/5"])
+        contacts = list_leads(self.db, search=multi_scope, prospects_only=True, contacts_only=True)
+        self.assertEqual([row[0] for row in contacts], ["node/3"])
+        output = io.StringIO()
+        write_leads_csv(output, contacts)
+        output.seek(0)
+        exported = list(csv.DictReader(output))
+        self.assertEqual(len(exported), 1)
+        self.assertEqual(exported[0]["Firma"], "B Phone")
+        self.assertEqual(exported[0]["Telefon"], "020 5555 0100")
+
+    def test_parse_cities_validates_and_deduplicates_names(self):
+        self.assertEqual(parse_cities(" Beograd, Novi Sad, beograd, ", "stomatolog"),
+                         ("Beograd", "Novi Sad"))
+        for invalid in (" , ", ",".join(str(i) for i in range(11)), "a" * 121):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_cities(invalid, "stomatolog")
 
 
     def test_query_uses_bbox(self):

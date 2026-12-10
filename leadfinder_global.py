@@ -16,7 +16,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from global_search import CATEGORIES, FIELDS, scan, valid_country
+from global_search import CATEGORIES, FIELDS, scan, valid_country, validate
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS global_leads (
@@ -81,23 +81,55 @@ def save_search(db, country, city, category):
     return len(rows)
 
 
-def list_leads(db, *, search=None, prospects_only=False):
+def parse_cities(value, category):
+    cities = {}
+    for piece in value.split(","):
+        if piece.strip():
+            city = validate(piece, category)
+            cities.setdefault(city.casefold(), city)
+    if not 1 <= len(cities) <= 10:
+        raise ValueError("Unesi od 1 do 10 gradova odvojenih zarezom.")
+    return tuple(cities.values())
+
+
+def list_leads(db, *, search=None, prospects_only=False, contacts_only=False):
     """Return saved leads, prioritizing firms with a contact and no listed site."""
-    country, city, category = search or (None, None, None)
-    return db.execute("""
+    conditions = [
+        "(NOT ? OR (l.website_status = 'not_listed_in_osm' AND l.do_not_contact = 0))",
+        "(NOT ? OR trim(l.email) <> '' OR trim(l.phone) <> '')",
+    ]
+    params = [prospects_only, contacts_only]
+    if search is not None:
+        country, cities, category = search
+        placeholders = ", ".join("?" for _ in cities)
+        conditions.append(f"(l.country = ? AND l.category = ? AND l.city COLLATE NOCASE IN ({placeholders}))")
+        params.extend((country, category, *cities))
+    where = " AND ".join(conditions)
+    return db.execute(f"""
         SELECT l.osm_id, l.name, l.country, l.city, l.category, l.email,
                l.website_status, l.contact_permission, l.do_not_contact,
-               COALESCE(d.status, ''), l.phone
+               COALESCE(d.status, ''), l.phone, l.website, l.osm_url
         FROM global_leads l
         LEFT JOIN outreach_drafts d USING (osm_id)
-        WHERE (? IS NULL OR (l.country = ? AND l.city = ? COLLATE NOCASE AND l.category = ?))
-          AND (NOT ? OR (l.website_status = 'not_listed_in_osm' AND l.do_not_contact = 0))
+        WHERE {where}
         ORDER BY l.do_not_contact,
                  l.website_status <> 'not_listed_in_osm',
                  trim(l.email) = '' AND trim(l.phone) = '',
                  l.updated_at DESC, l.name COLLATE NOCASE, l.osm_id
         LIMIT 2000
-    """, (country, country, city, category, prospects_only)).fetchall()
+    """, params).fetchall()
+
+
+def write_leads_csv(output, rows):
+    writer = csv.writer(output)
+    writer.writerow(("Firma", "Država", "Grad", "Delatnost", "Telefon", "Email",
+                     "Sajt", "Sajt u OSM-u", "OpenStreetMap", "Dozvola za kontakt"))
+    for _, name, country, city, category, email, site, permission, blocked, _, phone, website, osm_url in rows:
+        writer.writerow(csv_safe(value) for value in (
+            name, country, city, category, phone, email, website,
+            "Nije naveden" if site == "not_listed_in_osm" else "Naveden", osm_url,
+            "Ne kontaktirati" if blocked else "Proverena" if permission == "verified" else "Nije proverena",
+        ))
 
 
 def make_draft(db, osm_id, sender):

@@ -13,7 +13,9 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from global_search import CATEGORIES, COUNTRIES
-from leadfinder_global import approve, connect, list_leads, make_draft, save_search
+from leadfinder_global import (
+    approve, connect, csv_safe, list_leads, make_draft, parse_cities, save_search, write_leads_csv,
+)
 from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
 from updates import show_update_dialog
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
@@ -41,7 +43,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.title("LeadFinder AI | Globalna pretraga")
         apply_theme(self)
         self.geometry("1100x740")
-        self.minsize(820, 680)
+        self.minsize(820, 720)
         self.events = queue.Queue()
         self.selected_id = None
         self.rows = {}
@@ -52,13 +54,15 @@ class GlobalLeadWindow(tk.Toplevel):
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
+        filters = ttk.Frame(controls, padding=(0, 6, 0, 0))
+        filters.pack(side="bottom", fill="x")
         actions = ttk.Frame(controls, padding=(0, 8, 0, 0))
         actions.pack(side="bottom", fill="x")
         ttk.Label(controls, text="Država (ISO)").pack(side="left")
         self.country = ttk.Combobox(controls, width=9, values=list(COUNTRIES), state="readonly")
         self.country.set("RS")
         self.country.pack(side="left", padx=6)
-        ttk.Label(controls, text="Grad").pack(side="left", padx=(8, 0))
+        ttk.Label(controls, text="Gradovi (zarez)").pack(side="left", padx=(8, 0))
         self.city = ttk.Entry(controls, width=21)
         self.city.insert(0, "Beograd")
         self.city.pack(side="left", padx=6)
@@ -69,9 +73,14 @@ class GlobalLeadWindow(tk.Toplevel):
         self.scan_button = ttk.Button(controls, text="Pronađi firme", style="Accent.TButton", command=self.start_scan)
         self.scan_button.pack(side="left", padx=6)
         self.prospects_only = tk.BooleanVar(value=True)
-        ttk.Checkbutton(actions, text="Bez sajta u OSM-u", variable=self.prospects_only,
+        ttk.Checkbutton(filters, text="Bez sajta u OSM-u", variable=self.prospects_only,
                         command=self.refresh).pack(side="left")
-        ttk.Button(actions, text="Sve sačuvane pretrage", command=self.show_saved).pack(side="left", padx=8)
+        self.contacts_only = tk.BooleanVar(value=False)
+        ttk.Checkbutton(filters, text="Ima telefon ili e-mail", variable=self.contacts_only,
+                        command=self.refresh).pack(side="left", padx=12)
+        self.export_leads_button = ttk.Button(filters, text="Izvezi prikazane firme", command=self.export_leads)
+        self.export_leads_button.pack(side="right")
+        ttk.Button(actions, text="Sve sačuvane pretrage", command=self.show_saved).pack(side="left")
         ttk.Button(actions, text="Izvezi ponude", command=self.export).pack(side="right")
         ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
 
@@ -150,13 +159,19 @@ class GlobalLeadWindow(tk.Toplevel):
 
     def refresh(self):
         with closing(self.db()) as db:
-            rows = list_leads(db, search=self.active_search, prospects_only=self.prospects_only.get())
-        scope = " · ".join(self.active_search) if self.active_search else "Sve sačuvane pretrage"
+            rows = list_leads(db, search=self.active_search, prospects_only=self.prospects_only.get(),
+                              contacts_only=self.contacts_only.get())
+        scope = "Sve sačuvane pretrage"
+        if self.active_search is not None:
+            country, cities, category = self.active_search
+            places = ", ".join(cities) if len(cities) <= 2 else f"{len(cities)} gradova"
+            scope = f"{country} · {places} · {category}"
         self.results.set(f"{scope}  |  Prikazano firmi: {len(rows)}")
+        self.export_leads_button.configure(state="normal" if rows else "disabled")
         self.rows = {row[0]: row for row in rows}
         self.table.delete(*self.table.get_children())
         for row in rows:
-            osm_id, name, country, city, category, email, site, permission, blocked, draft, phone = row
+            osm_id, name, country, city, category, email, site, permission, blocked, draft, phone, _, _ = row
             self.table.insert("", "end", iid=osm_id,
                               values=(name, country, city, category, email or phone or "—",
                                       "Nije naveden" if site == "not_listed_in_osm" else "Naveden",
@@ -192,38 +207,48 @@ class GlobalLeadWindow(tk.Toplevel):
         self.preview_text.configure(state="disabled")
 
     def start_scan(self):
-        city, country, category = self.city.get().strip(), self.country.get(), self.category.get()
-        if not city:
-            messagebox.showwarning("Grad", "Unesi grad.")
+        country, category = self.country.get(), self.category.get()
+        try:
+            cities = parse_cities(self.city.get(), category)
+        except ValueError as error:
+            messagebox.showwarning("Gradovi", str(error), parent=self)
             return
         self.scan_button.configure(state="disabled")
-        self.status.set(f"Pretražujem {city}, {country}…")
-        threading.Thread(target=self.scan_worker, args=(country, city, category), daemon=True).start()
+        self.status.set(f"Pripremam pretragu za {len(cities)} gradova…")
+        threading.Thread(target=self.scan_worker, args=(country, cities, category), daemon=True).start()
         self.after(150, self.poll)
 
-    def scan_worker(self, country, city, category):
-        try:
-            with closing(self.db()) as db:
-                count = save_search(db, country, city, category)
-            message = (f"Pronađeno {count} firmi. Proveri da li firma već ima sajt."
-                       if count else f"Nema novih rezultata za {city} ({country}) / {category}.")
-            self.events.put(((country, city, category), message))
-        except Exception as error:
-            self.events.put((None, str(error)))
+    def scan_worker(self, country, cities, category):
+        completed, failures = [], []
+        for index, city in enumerate(cities, start=1):
+            self.events.put(("progress", f"Pretražujem {index}/{len(cities)} · {city}", None))
+            try:
+                with closing(self.db()) as db:
+                    save_search(db, country, city, category)
+            except Exception as error:
+                failures.append(f"{city}: {error}")
+            else:
+                completed.append(city)
+        self.events.put(("done", (country, tuple(completed), category), failures))
 
     def poll(self):
         try:
-            search, detail = self.events.get_nowait()
+            while True:
+                kind, detail, failures = self.events.get_nowait()
+                if kind == "done":
+                    break
+                self.status.set(detail)
         except queue.Empty:
             self.after(150, self.poll)
             return
         self.scan_button.configure(state="normal")
-        self.status.set(detail)
-        if search is not None:
-            self.active_search = search
+        _, completed, _ = detail
+        if completed:
+            self.active_search = detail
             self.refresh()
-        else:
-            messagebox.showerror("Pretraga", detail)
+        self.status.set(f"Pretraženo gradova: {len(completed)} · Greške: {len(failures)}")
+        if failures:
+            messagebox.showwarning("Pretraga po gradovima", "\n\n".join(failures), parent=self)
 
     def make(self):
         if not self.selected_id:
@@ -472,6 +497,21 @@ class GlobalLeadWindow(tk.Toplevel):
         self.refresh()
         self.status.set("Firma označena kao 'Ne kontaktirati'.")
 
+    def export_leads(self):
+        if not self.rows:
+            return
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".csv",
+                                            initialfile="leadfinder-firme.csv", filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as output:
+                write_leads_csv(output, self.rows.values())
+        except (OSError, UnicodeError) as error:
+            messagebox.showerror("Izvoz firmi", str(error), parent=self)
+            return
+        self.status.set(f"Izvezeno firmi: {len(self.rows)}.")
+
     def export(self):
         path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="leadfinder-ponude.csv",
                                             filetypes=[("CSV", "*.csv")])
@@ -494,10 +534,6 @@ class GlobalLeadWindow(tk.Toplevel):
             return
         self.status.set("Izvezene su samo odobrene ponude. Nijedna nije poslata.")
 
-
-def csv_safe(value):
-    value = str(value or "")
-    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
 
 
 def open_global_window(parent):

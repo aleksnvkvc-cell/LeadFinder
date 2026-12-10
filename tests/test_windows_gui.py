@@ -39,5 +39,22 @@ class DesktopTests(unittest.TestCase):
                 self.assertIn("stomatolog", local.category.cget("values"))
                 self.assertEqual(window.category.get(), "stomatolog")
                 self.assertTrue(window.prospects_only.get())
+                self.assertGreater(window.export_leads_button.winfo_width(), 1)
+                self.assertFalse(window.contacts_only.get())
                 window.show_saved()
                 self.assertIn("Prikazano firmi: 0", window.results.get())
+
+                record = ("node/1", "Ordinacija", "RS", "Beograd", "stomatolog", "",
+                          "+381 11 123456", "", "", "https://www.openstreetmap.org/node/1",
+                          "sr", "not_listed_in_osm")
+                with patch("leadfinder_global.scan", side_effect=[iter([record]), ValueError("Greška")]), \
+                     patch.object(global_gui.messagebox, "showwarning") as warning:
+                    window.scan_worker("RS", ("Beograd", "Novi Sad"), "stomatolog")
+                    window.poll()
+                    warning.assert_called_once()
+                self.assertEqual(window.active_search, ("RS", ("Beograd",), "stomatolog"))
+                self.assertEqual(window.table.get_children(), ("node/1",))
+                output = directory / "firme.csv"
+                with patch.object(global_gui.filedialog, "asksaveasfilename", return_value=str(output)):
+                    window.export_leads_button.invoke()
+                self.assertIn("Ordinacija", output.read_text(encoding="utf-8-sig"))

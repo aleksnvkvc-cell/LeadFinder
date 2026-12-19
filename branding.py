@@ -1,16 +1,16 @@
-"""Shared visual identity for the LeadFinder desktop interface."""
+"""Morpheus cyber-terminal theme for the desktop application."""
 from pathlib import Path
 import sys
 import tkinter as tk
 from tkinter import ttk
 
-BACKGROUND = "#141311"
-SURFACE = "#201F1C"
-HEADER = "#0D0C0B"
-BORDER = "#685B43"
-GOLD = "#E9B949"
-INK = "#F5F0E6"
-MUTED = "#C3BAA8"
+BACKGROUND = "#050A08"
+SURFACE = "#0B1912"
+HEADER = "#020604"
+BORDER = "#145A31"
+GOLD = "#47F598"
+INK = "#E5FFF1"
+MUTED = "#7FC6A0"
 
 
 def asset(name):
@@ -32,6 +32,7 @@ def apply_theme(window):
     style.configure("TLabelframe", borderwidth=1)
     style.configure("TLabelframe.Label", foreground=GOLD, font=("Segoe UI", 10, "bold"))
     style.configure("Muted.TLabel", foreground=MUTED)
+    style.configure("Terminal.TLabel", foreground=GOLD, font=("Consolas", 10, "bold"))
     style.configure("TButton", padding=(12, 7), background=SURFACE, foreground=INK)
     style.map("TButton", background=[("disabled", BACKGROUND), ("active", "#363026")],
               foreground=[("disabled", "#A39A88")])
@@ -58,7 +59,7 @@ def apply_theme(window):
     window.option_add("*TCombobox*Listbox.selectBackground", GOLD)
     window.option_add("*TCombobox*Listbox.selectForeground", BACKGROUND)
     try:
-        icon = asset("leadfinder.ico")
+        icon = asset("morpheus.ico")
         if icon.is_file():
             window.iconbitmap(default=str(icon))
     except tk.TclError:
@@ -70,9 +71,9 @@ def header(parent, title, subtitle):
     frame.grid_propagate(False)
     frame.columnconfigure(0, weight=1)
     tk.Label(frame, text=title, bg=HEADER, fg=GOLD,
-             font=("Segoe UI", 19, "bold"), anchor="w").grid(
+             font=("Consolas", 21, "bold"), anchor="w").grid(
         row=0, column=0, sticky="ew", padx=18, pady=(11, 0))
     tk.Label(frame, text=subtitle, bg=HEADER, fg=MUTED,
-             font=("Segoe UI", 10), anchor="w").grid(
+             font=("Consolas", 10), anchor="w").grid(
         row=1, column=0, sticky="ew", padx=18)
     return frame

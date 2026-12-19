@@ -1,8 +1,9 @@
-name: Windows EXE
+name: Morpheus Windows EXE
 on:
   push:
     branches:
       - main
+      - feature/morpheus-v2
       - feature/global-search-outreach
       - feature/website-redesign-preview
   workflow_dispatch:
@@ -24,8 +25,8 @@ jobs:
       - name: Upload executable
         uses: actions/upload-artifact@v6
         with:
-          name: LeadFinder-AI-Windows
-          path: dist/LeadFinder-AI.exe
+          name: Morpheus-Windows
+          path: dist/Morpheus.exe
           if-no-files-found: error
           retention-days: 30
 

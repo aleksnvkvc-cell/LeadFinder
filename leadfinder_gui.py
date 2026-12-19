@@ -61,13 +61,13 @@ class LeadFinder:
         self.events = queue.Queue()
         self.selected = None
         self.rows = {}
-        root.title("LeadFinder AI | Srbija")
+        root.title("MORPHEUS | Local Search")
         apply_theme(root)
         root.geometry("1060x620")
         root.minsize(760, 500)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
-        header(root, 'LeadFinder AI', 'Pretraga firmi u Srbiji').grid(row=0, column=0, sticky='ew')
+        header(root, 'Morpheus', 'Pretraga firmi u Srbiji').grid(row=0, column=0, sticky='ew')
         toolbar = ttk.Frame(root, padding=12)
         toolbar.grid(row=1, column=0, sticky="ew")
         actions = ttk.Frame(toolbar, padding=(0, 8, 0, 0))

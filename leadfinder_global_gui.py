@@ -233,7 +233,11 @@ class GlobalLeadWindow(tk.Toplevel):
             self.events.put(("progress", f"[{mode.upper()}] SCANNING {index}/{len(cities)} · {city}", None))
             try:
                 with closing(self.db()) as db:
-                    save_search(db, country, city, category, scanner=lambda c, ci, ca: morpheus_scan(c, ci, ca, mode=mode))
+                    if mode == "deep":
+                        save_search(db, country, city, category,
+                                    scanner=lambda c, ci, ca: morpheus_scan(c, ci, ca, mode="deep"))
+                    else:
+                        save_search(db, country, city, category)
             except Exception as error:
                 failures.append(f"{city}: {error}")
             else:

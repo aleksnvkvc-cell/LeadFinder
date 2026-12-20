@@ -4,6 +4,7 @@ on:
     branches:
       - main
       - feature/global-search-outreach
+      - feature/morpheus-v2
   pull_request:
     branches:
       - main

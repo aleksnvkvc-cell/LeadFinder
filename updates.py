@@ -38,7 +38,7 @@ def check_for_updates(token=None, current_sha=None, opener=urlopen):
                 "postaviti LEADFINDER_GITHUB_TOKEN u Windows okruženje.")
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": "LeadFinderAI/0.4",
+        "User-Agent": "Morpheus/2.0",
         "Authorization": "Bearer " + token,
         "X-GitHub-Api-Version": "2022-11-28",
     }
@@ -93,8 +93,8 @@ def show_update_dialog(parent):
             return
         parent.unbind("<Destroy>", binding)
         if status == "up_to_date":
-            messagebox.showinfo("LeadFinder AI – Check for Updates", message, parent=parent)
-        elif messagebox.askyesno("LeadFinder AI – Check for Updates",
+            messagebox.showinfo("Morpheus – Check for Updates", message, parent=parent)
+        elif messagebox.askyesno("Morpheus – Check for Updates",
                                  message + "\n\nOtvoriti GitHub u pregledaču?", parent=parent):
             webbrowser.open(link)
 

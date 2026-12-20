@@ -62,8 +62,9 @@ def connect(path):
     return db
 
 
-def save_search(db, country, city, category):
-    rows = list(scan(country, city, category))
+def save_search(db, country, city, category, *, scanner=None):
+    """Save results preserving contact status; scanner can be a deep-scan callback."""
+    rows = list((scanner or scan)(country, city, category))
     with db:
         for row in rows:
             db.execute("""

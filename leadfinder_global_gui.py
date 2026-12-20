@@ -18,6 +18,7 @@ from leadfinder_global import (
 )
 from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
 from updates import show_update_dialog
+from morpheus_search import scan as morpheus_scan, score_saved_row
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
                               publish_preview, review_website, submit_contact)
 
@@ -40,7 +41,7 @@ def is_web_url(url, *, https_only=False):
 class GlobalLeadWindow(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
-        self.title("LeadFinder AI | Globalna pretraga")
+        self.title("MORPHEUS | Global Intelligence")
         apply_theme(self)
         self.geometry("1100x740")
         self.minsize(820, 720)
@@ -50,7 +51,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.active_search = None
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
-        header(self, "Globalna pretraga", "Potencijalni klijenti za izradu i redizajn sajtova").grid(row=0, column=0, sticky="ew")
+        header(self, "MORPHEUS // SEARCH", "GLOBAL INTELLIGENCE  /  OPEN DATA  /  CONTROLLED OUTREACH").grid(row=0, column=0, sticky="ew")
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
@@ -70,7 +71,11 @@ class GlobalLeadWindow(tk.Toplevel):
         self.category = ttk.Combobox(controls, width=17, values=list(CATEGORIES), state="readonly")
         self.category.set("stomatolog")
         self.category.pack(side="left", padx=6)
-        self.scan_button = ttk.Button(controls, text="Pronađi firme", style="Accent.TButton", command=self.start_scan)
+        ttk.Label(controls, text="Mode").pack(side="left", padx=(10, 0))
+        self.scan_mode = ttk.Combobox(controls, width=9, state="readonly", values=("Normal", "Deep"))
+        self.scan_mode.set("Normal")
+        self.scan_mode.pack(side="left", padx=5)
+        self.scan_button = ttk.Button(controls, text="INITIATE SCAN", style="Accent.TButton", command=self.start_scan)
         self.scan_button.pack(side="left", padx=6)
         self.prospects_only = tk.BooleanVar(value=True)
         ttk.Checkbutton(filters, text="Bez sajta u OSM-u", variable=self.prospects_only,
@@ -81,6 +86,7 @@ class GlobalLeadWindow(tk.Toplevel):
         self.export_leads_button = ttk.Button(filters, text="Izvezi prikazane firme", command=self.export_leads)
         self.export_leads_button.pack(side="right")
         ttk.Button(actions, text="Sve sačuvane pretrage", command=self.show_saved).pack(side="left")
+        ttk.Label(actions, text="DEEP: 4 tiles / grad · sporije · ručna upotreba").pack(side="left", padx=14)
         ttk.Button(actions, text="Izvezi ponude", command=self.export).pack(side="right")
         ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
 
@@ -88,12 +94,13 @@ class GlobalLeadWindow(tk.Toplevel):
         table_frame.grid(row=2, column=0, sticky="nsew")
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
-        names = ("Firma", "Država", "Grad", "Delatnost", "Kontakt", "Sajt u OSM", "Dozvola", "Ponuda")
+        names = ("Firma", "Score", "Država", "Grad", "Delatnost", "Kontakt", "Sajt u OSM", "Dozvola", "Ponuda")
         self.table = ttk.Treeview(table_frame, columns=names, show="headings", selectmode="browse")
         for name in names:
             self.table.heading(name, text=name)
             self.table.column(name, width=110, minwidth=75)
         self.table.column("Firma", width=175)
+        self.table.column("Score", width=65, minwidth=58, anchor="center")
         self.table.column("Kontakt", width=195)
         self.table.column("Država", width=72, minwidth=65)
         self.table.grid(row=0, column=0, sticky="nsew")
@@ -168,12 +175,13 @@ class GlobalLeadWindow(tk.Toplevel):
             scope = f"{country} · {places} · {category}"
         self.results.set(f"{scope}  |  Prikazano firmi: {len(rows)}")
         self.export_leads_button.configure(state="normal" if rows else "disabled")
+        rows.sort(key=lambda row: (-score_saved_row(row)[0], row[1].casefold()))
         self.rows = {row[0]: row for row in rows}
         self.table.delete(*self.table.get_children())
         for row in rows:
             osm_id, name, country, city, category, email, site, permission, blocked, draft, phone, _, _ = row
             self.table.insert("", "end", iid=osm_id,
-                              values=(name, country, city, category, email or phone or "—",
+                              values=(name, score_saved_row(row)[0], country, city, category, email or phone or "—",
                                       "Nije naveden" if site == "not_listed_in_osm" else "Naveden",
                                       "Blokiran" if blocked else permission, draft))
         if self.selected_id in self.rows:
@@ -215,16 +223,21 @@ class GlobalLeadWindow(tk.Toplevel):
             return
         self.scan_button.configure(state="disabled")
         self.status.set(f"Pripremam pretragu za {len(cities)} gradova…")
-        threading.Thread(target=self.scan_worker, args=(country, cities, category), daemon=True).start()
+        mode = self.scan_mode.get().lower()
+        threading.Thread(target=self.scan_worker, args=(country, cities, category, mode), daemon=True).start()
         self.after(150, self.poll)
 
-    def scan_worker(self, country, cities, category):
+    def scan_worker(self, country, cities, category, mode="normal"):
         completed, failures = [], []
         for index, city in enumerate(cities, start=1):
-            self.events.put(("progress", f"Pretražujem {index}/{len(cities)} · {city}", None))
+            self.events.put(("progress", f"[{mode.upper()}] SCANNING {index}/{len(cities)} · {city}", None))
             try:
                 with closing(self.db()) as db:
-                    save_search(db, country, city, category)
+                    if mode == "deep":
+                        save_search(db, country, city, category,
+                                    scanner=lambda c, ci, ca: morpheus_scan(c, ci, ca, mode="deep"))
+                    else:
+                        save_search(db, country, city, category)
             except Exception as error:
                 failures.append(f"{city}: {error}")
             else:

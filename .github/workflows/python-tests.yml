@@ -6,6 +6,7 @@ on:
       - feature/global-search-outreach
       - feature/morpheus-v2
       - feature/morpheus-approved-email-send
+      - feature/morpheus-verified-autopilot
   pull_request:
     branches:
       - main

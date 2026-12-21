@@ -5,6 +5,7 @@ on:
       - main
       - feature/global-search-outreach
       - feature/morpheus-v2
+      - feature/morpheus-approved-email-send
   pull_request:
     branches:
       - main

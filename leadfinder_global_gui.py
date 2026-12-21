@@ -20,6 +20,7 @@ from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
 from updates import show_update_dialog
 from morpheus_search import scan as morpheus_scan, score_saved_row
 from morpheus_mailer import config_from_env, next_eligible_preview, send_one
+from morpheus_autopilot import import_optin_csv, check_candidate_health
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
                               publish_preview, review_website, submit_contact)
 
@@ -91,6 +92,8 @@ class GlobalLeadWindow(tk.Toplevel):
         ttk.Button(actions, text="Sve sačuvane pretrage", command=self.show_saved).pack(side="left")
         ttk.Label(actions, text="DEEP: 4 tiles / grad · sporije · ručna upotreba").pack(side="left", padx=14)
         ttk.Button(actions, text="Izvezi ponude", command=self.export).pack(side="right")
+        ttk.Button(actions, text="Uvezi dozvoljene kontakte", command=self.import_optins).pack(side="left", padx=5)
+        ttk.Button(actions, text="AUTO CHECK", command=self.check_outreach).pack(side="left", padx=5)
         ttk.Checkbutton(actions, text="AUTO EMAIL (approved only)", variable=self.auto_email,
                         command=self.toggle_auto_email).pack(side="left", padx=10)
         ttk.Button(actions, text="Pošalji 1 odobrenu", command=self.dispatch_email).pack(side="left", padx=4)
@@ -162,6 +165,55 @@ class GlobalLeadWindow(tk.Toplevel):
         self.status = tk.StringVar(value="Izaberi grad i delatnost za pretragu.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
         self.refresh()
+
+    def import_optins(self):
+        path = filedialog.askopenfilename(
+            parent=self, title="CSV sa dokumentovanim pristankom",
+            filetypes=[("CSV", "*.csv")]
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            "Potvrda prava na kontakt",
+            "CSV mora sadržati email, consent_source i consent_at. "
+            "Potvrđuješ da je svako odobrenje stvarno dokumentovano i da pokriva "
+            "slanje ovakvih ponuda? Morpheus ne može sam dokazati pravni osnov.",
+            parent=self,
+        ):
+            return
+        try:
+            with closing(self.db()) as db:
+                report = import_optin_csv(db, path, self.sender.get())
+        except Exception as error:
+            messagebox.showerror("Uvoz nije uspeo", str(error), parent=self)
+            return
+        self.refresh()
+        self.status.set(
+            f"AUTO CHECK: Uvezeno {report['imported']} | "
+            f"Pripremljeno {report['prepared']} | "
+            f"Bez jedinstvenog poklapanja {report['unmatched']}."
+        )
+
+    def check_outreach(self):
+        try:
+            with closing(self.db()) as db:
+                report = check_candidate_health(db)
+        except Exception as error:
+            messagebox.showerror("Provera kontakata", str(error), parent=self)
+            return
+        messagebox.showinfo(
+            "Morpheus // AUTO CHECK",
+            "\\n".join((
+                f"Spremno za slanje: {report['ready']}",
+                f"Bez dokumentovanog pristanka: {report['missing_consent']}",
+                f"Neispravan email: {report['invalid_email']}",
+                f"Ne kontaktirati: {report['opt_out']}",
+                f"Već pokušano: {report['already_attempted']}",
+                f"Ostali statusi: {report['other']}",
+                "Provera je tehnička; ne utvrđuje da firma nema sajt ili da je kontaktiranje zakonito."
+            )),
+            parent=self,
+        )
 
     def toggle_auto_email(self):
         if self.auto_email.get():

@@ -19,6 +19,7 @@ from leadfinder_global import (
 from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
 from updates import show_update_dialog
 from morpheus_search import scan as morpheus_scan, score_saved_row
+from morpheus_mailer import config_from_env, next_eligible_preview, send_one
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
                               publish_preview, review_website, submit_contact)
 
@@ -49,6 +50,8 @@ class GlobalLeadWindow(tk.Toplevel):
         self.selected_id = None
         self.rows = {}
         self.active_search = None
+        self.auto_email = tk.BooleanVar(value=False)
+        self._sending_email = False
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
         header(self, "MORPHEUS // SEARCH", "GLOBAL INTELLIGENCE  /  OPEN DATA  /  CONTROLLED OUTREACH").grid(row=0, column=0, sticky="ew")
@@ -88,6 +91,9 @@ class GlobalLeadWindow(tk.Toplevel):
         ttk.Button(actions, text="Sve sačuvane pretrage", command=self.show_saved).pack(side="left")
         ttk.Label(actions, text="DEEP: 4 tiles / grad · sporije · ručna upotreba").pack(side="left", padx=14)
         ttk.Button(actions, text="Izvezi ponude", command=self.export).pack(side="right")
+        ttk.Checkbutton(actions, text="AUTO EMAIL (approved only)", variable=self.auto_email,
+                        command=self.toggle_auto_email).pack(side="left", padx=10)
+        ttk.Button(actions, text="Pošalji 1 odobrenu", command=self.dispatch_email).pack(side="left", padx=4)
         ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
 
         table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
@@ -156,6 +162,70 @@ class GlobalLeadWindow(tk.Toplevel):
         self.status = tk.StringVar(value="Izaberi grad i delatnost za pretragu.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
         self.refresh()
+
+    def toggle_auto_email(self):
+        if self.auto_email.get():
+            try:
+                config_from_env()
+                with closing(self.db()) as db:
+                    candidate, reason = next_eligible_preview(db)
+            except Exception as error:
+                self.auto_email.set(False)
+                messagebox.showerror("SMTP podešavanja", str(error), parent=self)
+                return
+            description = (
+                f"Prvi primalac: {candidate['recipient']}\\n"
+                f"Naslov: {candidate['subject']}\\n"
+                if candidate else "Trenutno nema odobrenih poruka.\\n"
+            )
+            if not messagebox.askyesno(
+                "Uključi automatsko slanje",
+                description + "\\nMorpheus će, dok je ovaj prozor otvoren, "
+                "slati SAMO pojedinačno odobrene poruke. "
+                "Najviše 10 pokušaja dnevno i minimalno 60 sekundi između pokušaja. "
+                "Nema automatskog odobravanja kontakata. Uključiti?",
+                parent=self,
+            ):
+                self.auto_email.set(False)
+                return
+            self.status.set("AUTO EMAIL ON — samo odobreni kontakti, aplikacija mora ostati otvorena.")
+            self.dispatch_email()
+        else:
+            self.status.set("AUTO EMAIL OFF — nova slanja su zaustavljena.")
+
+    def dispatch_email(self):
+        if self._sending_email:
+            return
+        try:
+            config_from_env()
+        except Exception as error:
+            self.auto_email.set(False)
+            messagebox.showerror("SMTP nije podešen", str(error), parent=self)
+            return
+        self._sending_email = True
+        threading.Thread(target=self._email_worker, daemon=True).start()
+
+    def _email_worker(self):
+        try:
+            sent, note = send_one(DB_PATH)
+        except Exception as error:
+            sent, note = False, "Automatsko slanje nije uspelo: " + str(error)
+        try:
+            self.after(0, self._email_complete, sent, note)
+        except RuntimeError:
+            pass
+
+    def _email_complete(self, sent, note):
+        self._sending_email = False
+        self.status.set(note)
+        self.refresh()
+        if self.auto_email.get():
+            # One message per cycle; never run an uncontrolled campaign.
+            self.after(75000 if sent else 300000, self._auto_email_tick)
+
+    def _auto_email_tick(self):
+        if self.auto_email.get() and self.winfo_exists():
+            self.dispatch_email()
 
     def db(self):
         return connect(str(DB_PATH))

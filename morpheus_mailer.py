@@ -100,6 +100,10 @@ def _eligible(db, now):
           AND l.website_status='not_listed_in_osm'
           AND trim(l.email)<>''
           AND sent.osm_id IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM outreach_delivery prior
+            WHERE lower(trim(prior.recipient)) = lower(trim(l.email))
+          )
         ORDER BY d.updated_at,l.name LIMIT 1
     """).fetchone()
     if not candidate:

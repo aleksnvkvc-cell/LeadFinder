@@ -5,6 +5,7 @@ on:
       - main
       - feature/morpheus-v2
       - feature/morpheus-approved-email-send
+      - feature/morpheus-verified-autopilot
       - feature/global-search-outreach
       - feature/website-redesign-preview
   workflow_dispatch:

@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from business_activity import potentially_operating
 
 COUNTRIES = {
     "RS": "Serbia", "US": "United States", "GB": "United Kingdom",
@@ -239,6 +240,8 @@ def scan(country, city, category):
     elements = _download(query)
     seen = set()
     for item in elements:
+        if not potentially_operating(item):
+            continue
         tags = item.get("tags") or {}
         name = (tags.get("name") or "").strip()
         if not name or item.get("type") not in ("node", "way", "relation"):

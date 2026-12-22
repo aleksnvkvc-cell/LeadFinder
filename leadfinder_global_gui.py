@@ -90,7 +90,8 @@ class GlobalLeadWindow(tk.Toplevel):
         self.export_leads_button = ttk.Button(filters, text="Izvezi prikazane firme", command=self.export_leads)
         self.export_leads_button.pack(side="right")
         ttk.Button(actions, text="Sve sačuvane pretrage", command=self.show_saved).pack(side="left")
-        ttk.Label(actions, text="DEEP: 4 tiles / grad · sporije · ručna upotreba").pack(side="left", padx=14)
+        ttk.Label(actions, text="OSM: ugašene firme se preskaču; aktivnost ostalih nije potvrđena",
+                  style="Muted.TLabel").pack(side="left", padx=10)
         ttk.Button(actions, text="Izvezi ponude", command=self.export).pack(side="right")
         ttk.Button(actions, text="Uvezi dozvoljene kontakte", command=self.import_optins).pack(side="left", padx=5)
         ttk.Button(actions, text="AUTO CHECK", command=self.check_outreach).pack(side="left", padx=5)
@@ -381,7 +382,8 @@ class GlobalLeadWindow(tk.Toplevel):
         if completed:
             self.active_search = detail
             self.refresh()
-        self.status.set(f"Pretraženo gradova: {len(completed)} · Greške: {len(failures)}")
+        self.status.set(f"Pretraženo gradova: {len(completed)} · Greške: {len(failures)}. "
+                        "Isključene firme sa OSM oznakom zatvaranja; aktivnost ostalih treba proveriti.")
         if failures:
             messagebox.showwarning("Pretraga po gradovima", "\n\n".join(failures), parent=self)
 

@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - feature/morpheus-operating-business-filter
       - feature/morpheus-v2
       - feature/morpheus-approved-email-send
       - feature/morpheus-verified-autopilot

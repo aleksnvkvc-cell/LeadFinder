@@ -8,6 +8,7 @@ occasional manual use only; public APIs are not bulk prospecting infrastructure.
 import time
 
 import global_search as osm
+from business_activity import potentially_operating
 
 # Additional *actual OSM tags*, not arbitrary text keywords.
 TAG_VARIANTS = {
@@ -106,6 +107,8 @@ def build_deep_query(category, bbox):
 
 
 def _row(item, country, city, category):
+    if not potentially_operating(item):
+        return None
     tags = item.get("tags") or {}
     name = (tags.get("name") or "").strip()
     if not name or item.get("type") not in ("node", "way", "relation"):

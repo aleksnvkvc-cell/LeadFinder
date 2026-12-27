@@ -77,3 +77,46 @@ def header(parent, title, subtitle):
              font=("Consolas", 10), anchor="w").grid(
         row=1, column=0, sticky="ew", padx=18)
     return frame
+
+
+def rounded_panel(parent, *, radius=18, padding=8):
+    """Canvas-backed panel with smooth rounded outline and a Tkinter inner frame.
+
+    The canvas is the outer geometry-managed widget. Children should be
+    gridded/packed inside the returned inner frame.
+    """
+    canvas = tk.Canvas(parent, bg=BACKGROUND, highlightthickness=0, bd=0)
+    inner = tk.Frame(canvas, bg=SURFACE, padx=padding, pady=padding)
+    window = canvas.create_window(padding, padding, anchor="nw", window=inner)
+
+    def redraw(event=None):
+        w, h = max(canvas.winfo_width(), 2), max(canvas.winfo_height(), 2)
+        inset = 2
+        r = min(radius, max(2, (w - 4) // 2), max(2, (h - 4) // 2))
+        canvas.delete("rounded-bg")
+        # Smooth polygon drawn behind embedded widgets; no sharp right angles.
+        coords = [
+            inset + r, inset,
+            w - inset - r, inset,
+            w - inset, inset,
+            w - inset, inset + r,
+            w - inset, h - inset - r,
+            w - inset, h - inset,
+            w - inset - r, h - inset,
+            inset + r, h - inset,
+            inset, h - inset,
+            inset, h - inset - r,
+            inset, inset + r,
+            inset, inset,
+        ]
+        canvas.create_polygon(
+            coords, smooth=True, splinesteps=12, fill=SURFACE,
+            outline=BORDER, width=2, tags="rounded-bg"
+        )
+        canvas.tag_lower("rounded-bg")
+        canvas.coords(window, padding, padding)
+        canvas.itemconfigure(window, width=max(1, w - padding * 2),
+                             height=max(1, h - padding * 2))
+
+    canvas.bind("<Configure>", redraw)
+    return canvas, inner

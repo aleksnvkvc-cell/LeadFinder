@@ -11,7 +11,7 @@ try {
     }
     if ($buildSha -notmatch '^[0-9a-fA-F]{40}$') { $buildSha = '' }
     Set-Content -Path build_info.py -Value "BUILD_SHA = '$buildSha'" -Encoding utf8
-    python -m compileall -q leadfinder.py leadfinder_gui.py global_search.py leadfinder_global.py leadfinder_global_gui.py branding.py updates.py build_info.py generate_icon.py morpheus_search.py morpheus_mailer.py morpheus_autopilot.py business_activity.py
+    python -m compileall -q leadfinder.py leadfinder_gui.py global_search.py leadfinder_global.py leadfinder_global_gui.py branding.py updates.py build_info.py generate_icon.py morpheus_search.py morpheus_mailer.py morpheus_autopilot.py business_activity.py updater_v1.py
     if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
     python -m unittest discover -s tests -v
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }

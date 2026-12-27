@@ -16,8 +16,8 @@ from global_search import CATEGORIES, COUNTRIES
 from leadfinder_global import (
     approve, connect, csv_safe, list_leads, make_draft, parse_cities, save_search, write_leads_csv,
 )
-from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
-from updates import show_update_dialog
+from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header, rounded_panel
+from updater_v1 import show_update_dialog
 from morpheus_search import scan as morpheus_scan, score_saved_row
 from morpheus_mailer import config_from_env, next_eligible_preview, send_one
 from morpheus_autopilot import import_optin_csv, check_candidate_health
@@ -45,8 +45,8 @@ class GlobalLeadWindow(tk.Toplevel):
         super().__init__(parent)
         self.title("MORPHEUS | Global Intelligence")
         apply_theme(self)
-        self.geometry("1100x740")
-        self.minsize(820, 720)
+        self.geometry("1280x820")
+        self.minsize(960, 720)
         self.events = queue.Queue()
         self.selected_id = None
         self.rows = {}
@@ -100,12 +100,12 @@ class GlobalLeadWindow(tk.Toplevel):
         ttk.Button(actions, text="Pošalji 1 odobrenu", command=self.dispatch_email).pack(side="left", padx=4)
         ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
 
-        table_frame = ttk.Frame(self, padding=(12, 0, 12, 8))
-        table_frame.grid(row=2, column=0, sticky="nsew")
+        table_canvas, table_frame = rounded_panel(self, radius=18, padding=12)
+        table_canvas.grid(row=2, column=0, sticky="nsew", padx=12, pady=(4, 6))
         table_frame.columnconfigure(0, weight=1)
         table_frame.rowconfigure(0, weight=1)
         names = ("Firma", "Score", "Država", "Grad", "Delatnost", "Kontakt", "Sajt u OSM", "Dozvola", "Ponuda")
-        self.table = ttk.Treeview(table_frame, columns=names, show="headings", selectmode="browse")
+        self.table = ttk.Treeview(table_frame, columns=names, show="headings", selectmode="browse", height=12)
         for name in names:
             self.table.heading(name, text=name)
             self.table.column(name, width=110, minwidth=75)
@@ -121,11 +121,26 @@ class GlobalLeadWindow(tk.Toplevel):
         self.table.configure(yscrollcommand=scrollbar.set, xscrollcommand=horizontal.set)
         self.table.bind("<<TreeviewSelect>>", self.select)
 
-        editor = ttk.LabelFrame(self, text="Ponuda za izabranu firmu (ručno odobravanje)", padding=10)
-        editor.grid(row=3, column=0, sticky="ew", padx=12, pady=4)
+        # One-row lead action bar; extended offer editor opens only on demand.
+        compact_canvas, compact = rounded_panel(self, radius=15, padding=7)
+        compact_canvas.configure(height=55)
+        compact_canvas.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 6))
+        compact.columnconfigure(0, weight=1)
+        editor = tk.Toplevel(self)
+        editor.withdraw()
+        editor.title("Morpheus // Ponuda za izabranu firmu")
+        editor.geometry("910x430")
+        editor.minsize(760, 390)
+        editor.configure(bg=BACKGROUND)
+        editor.protocol("WM_DELETE_WINDOW", editor.withdraw)
         editor.columnconfigure(1, weight=1)
         self.selected_label = tk.StringVar(value="Izaberi firmu iz tabele.")
-        ttk.Label(editor, textvariable=self.selected_label).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(compact, textvariable=self.selected_label, style="Muted.TLabel").grid(
+            row=0, column=0, sticky="ew", padx=(2, 12))
+        ttk.Button(compact, text="Ponuda / kontrole", style="Accent.TButton",
+                   command=self.open_offer_editor).grid(row=0, column=1, sticky="e")
+        ttk.Label(editor, textvariable=self.selected_label).grid(
+            row=0, column=0, columnspan=4, sticky="w", padx=8, pady=8)
         ttk.Label(editor, text="Potpis").grid(row=1, column=0, sticky="w")
         self.sender = ttk.Entry(editor)
         self.sender.grid(row=1, column=1, sticky="ew", padx=8)
@@ -160,12 +175,18 @@ class GlobalLeadWindow(tk.Toplevel):
         self.form_button = ttk.Button(editor, text="Popuni kontakt formu", command=self.contact_form)
         self.form_button.grid(row=4, column=2, padx=4)
 
+        self.offer_editor = editor
         self.results = tk.StringVar()
         ttk.Label(table_frame, textvariable=self.results, style="Muted.TLabel").grid(
             row=2, column=0, sticky="w", pady=(5, 0))
         self.status = tk.StringVar(value="Izaberi grad i delatnost za pretragu.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
         self.refresh()
+
+    def open_offer_editor(self):
+        self.offer_editor.deiconify()
+        self.offer_editor.lift()
+        self.offer_editor.focus_set()
 
     def import_optins(self):
         path = filedialog.askopenfilename(

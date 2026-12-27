@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 
 from leadfinder import CATEGORIES, FIELDS, csv_safe, scan
 from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header
-from updates import show_update_dialog
+from updater_v1 import show_update_dialog
 
 CATEGORIES["stolarija"] = ("craft", "carpenter")
 SITE = ("Potrebna provera", "Ima sajt", "Nisam našao sajt")

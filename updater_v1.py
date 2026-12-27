@@ -18,7 +18,8 @@ from pathlib import Path
 from queue import Queue, Empty
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
+from urllib.parse import urlsplit
 
 REPOSITORY = "aleksnvkvc-cell/LeadFinder"
 BRANCH = "main"
@@ -46,6 +47,23 @@ def _headers(token):
         "User-Agent": "Morpheus-Updater/1.0",
         "X-GitHub-Api-Version": "2022-11-28",
     }
+
+
+class ArtifactRedirect(HTTPRedirectHandler):
+    """Restrict archive redirection and strip the private GitHub token."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlsplit(newurl)
+        hostname = (target.hostname or "").lower()
+        if target.scheme != "https" or not (
+            hostname in ("api.github.com", "github.com")
+            or hostname.endswith(".githubusercontent.com")
+            or hostname.endswith(".blob.core.windows.net")
+        ):
+            raise ValueError("GitHub artefakt vodi ka nepouzdanom serveru.")
+        safe_headers = {key: value for key, value in req.headers.items()
+                        if key.lower() not in ("authorization", "cookie")}
+        return Request(newurl, headers=safe_headers)
 
 
 def _json(url, token, opener=urlopen):
@@ -157,7 +175,7 @@ def download_update(token=None, destination=None, opener=urlopen):
                           headers=_headers(token))
         digest = hashlib.sha256()
         size = 0
-        with opener(request, timeout=60) as response, zip_path.open("wb") as handle:
+        with (build_opener(ArtifactRedirect()).open(request, timeout=60) if opener is urlopen else opener(request, timeout=60)) as response, zip_path.open("wb") as handle:
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk:

@@ -55,7 +55,15 @@ class GlobalLeadWindow(tk.Toplevel):
         self._sending_email = False
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
-        header(self, "MORPHEUS // SEARCH", "GLOBAL INTELLIGENCE  /  OPEN DATA  /  CONTROLLED OUTREACH").grid(row=0, column=0, sticky="ew")
+        top_header = header(self, "MORPHEUS // SEARCH",
+                            "GLOBAL INTELLIGENCE  /  OPEN DATA  /  CONTROLLED OUTREACH")
+        top_header.grid(row=0, column=0, sticky="ew")
+        # Dedicated fixed-position toolbar control; never clipped by crowded search actions.
+        self.update_button = ttk.Button(
+            top_header, text="⟳ CHECK FOR UPDATES", style="Accent.TButton",
+            command=lambda: show_update_dialog(self)
+        )
+        self.update_button.place(relx=1.0, x=-16, y=22, anchor="ne")
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
@@ -98,7 +106,7 @@ class GlobalLeadWindow(tk.Toplevel):
         ttk.Checkbutton(actions, text="AUTO EMAIL (approved only)", variable=self.auto_email,
                         command=self.toggle_auto_email).pack(side="left", padx=10)
         ttk.Button(actions, text="Pošalji 1 odobrenu", command=self.dispatch_email).pack(side="left", padx=4)
-        ttk.Button(actions, text="Check for Updates", command=lambda: show_update_dialog(self)).pack(side="right", padx=5)
+
 
         table_canvas, table_frame = rounded_panel(self, radius=18, padding=12)
         table_canvas.grid(row=2, column=0, sticky="nsew", padx=12, pady=(4, 6))

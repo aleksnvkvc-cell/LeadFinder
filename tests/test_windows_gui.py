@@ -35,6 +35,13 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(ttk.Style(root).lookup("Accent.TButton", "background"), branding.GOLD)
                 self.assertGreater(local.search_button.winfo_width(), 1)
                 self.assertGreater(window.scan_button.winfo_width(), 1)
+                # Updater must remain on-screen even at the minimum window width.
+                update = window.update_button
+                self.assertTrue(update.winfo_ismapped())
+                self.assertGreater(update.winfo_width(), 90)
+                update_x = update.winfo_rootx() - window.winfo_rootx()
+                self.assertGreaterEqual(update_x, 0)
+                self.assertLessEqual(update_x + update.winfo_width(), window.winfo_width())
                 self.assertGreaterEqual(window.table.winfo_height(), 64)
                 self.assertIn("stomatolog", local.category.cget("values"))
                 self.assertEqual(window.category.get(), "stomatolog")

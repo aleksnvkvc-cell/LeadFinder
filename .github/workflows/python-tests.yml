@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - feature/morpheus-niche-professions
       - feature/morpheus-updater-layout-v1
       - feature/morpheus-operating-business-filter
       - feature/global-search-outreach

@@ -127,7 +127,14 @@ class GlobalLeadWindow(tk.Toplevel):
         horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
         horizontal.grid(row=1, column=0, sticky="ew")
         self.table.configure(yscrollcommand=scrollbar.set, xscrollcommand=horizontal.set)
+        self.vertical_scrollbar = scrollbar
         self.table.bind("<<TreeviewSelect>>", self.select)
+        # Tk does not consistently forward mouse-wheel events through Canvas-backed
+        # rounded panels; bind only the lead list and its own scrollbar.
+        for widget in (self.table, scrollbar, table_canvas):
+            widget.bind("<MouseWheel>", self._scroll_leads)
+            widget.bind("<Button-4>", self._scroll_leads)
+            widget.bind("<Button-5>", self._scroll_leads)
 
         # One-row lead action bar; extended offer editor opens only on demand.
         compact_canvas, compact = rounded_panel(self, radius=15, padding=7)
@@ -190,6 +197,20 @@ class GlobalLeadWindow(tk.Toplevel):
         self.status = tk.StringVar(value="Izaberi grad i delatnost za pretragu.")
         ttk.Label(self, textvariable=self.status, padding=12).grid(row=4, column=0, sticky="ew")
         self.refresh()
+
+    def _scroll_leads(self, event):
+        """Vertical scrolling over the leads list (Windows/macOS/X11)."""
+        if getattr(event, "num", None) == 4:
+            steps = -1
+        elif getattr(event, "num", None) == 5:
+            steps = 1
+        else:
+            delta = getattr(event, "delta", 0)
+            if not delta:
+                return
+            steps = -max(1, abs(delta) // 120) if delta > 0 else max(1, abs(delta) // 120)
+        self.table.yview_scroll(steps, "units")
+        return "break"
 
     def open_offer_editor(self):
         self.offer_editor.deiconify()

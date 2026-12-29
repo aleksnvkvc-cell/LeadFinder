@@ -43,6 +43,17 @@ class DesktopTests(unittest.TestCase):
                 self.assertGreaterEqual(update_x, 0)
                 self.assertLessEqual(update_x + update.winfo_width(), window.winfo_width())
                 self.assertGreaterEqual(window.table.winfo_height(), 64)
+                # Wheel events must scroll the table, not an unrelated outer canvas.
+                from types import SimpleNamespace
+                with patch.object(window.table, "yview_scroll") as scroll:
+                    self.assertEqual(
+                        window._scroll_leads(SimpleNamespace(delta=-120, num=None)),
+                        "break")
+                    scroll.assert_called_once_with(1, "units")
+                with patch.object(window.table, "yview_scroll") as scroll:
+                    window._scroll_leads(SimpleNamespace(delta=0, num=4))
+                    scroll.assert_called_once_with(-1, "units")
+                self.assertTrue(window.vertical_scrollbar.winfo_ismapped())
                 self.assertIn("stomatolog", local.category.cget("values"))
                 self.assertEqual(window.category.get(), "stomatolog")
                 self.assertTrue(window.prospects_only.get())

@@ -45,10 +45,11 @@ def has_connection():
     return OAUTH_STORE.is_file()
 
 
-def _write_vault(client, credential_json):
+def _write_vault(client, credential_json, sender):
     payload = json.dumps({
         "schema": 1, "client": _validate_client(client),
         "credentials": json.loads(credential_json),
+        "sender": sender,
     }).encode("utf-8")
     encrypted = _protect(payload)
     path = OAUTH_STORE
@@ -74,7 +75,7 @@ def _read_vault():
         info = json.loads(_protect(cipher, decrypt=True).decode("utf-8"))
         if info["schema"] != 1:
             raise ValueError("unsupported schema")
-        return _validate_client(info["client"]), info["credentials"]
+        return _validate_client(info["client"]), info["credentials"], info["sender"]
     except (OSError, ValueError, KeyError, TypeError, UnicodeError,
             SecureSettingsError) as error:
         raise GoogleOAuthError(
@@ -83,9 +84,12 @@ def _read_vault():
         ) from error
 
 
-def connect_google(client_json_file):
+def connect_google(client_json_file, sender):
     """Interactive account grant; call from a worker thread, never UI thread."""
     from google_auth_oauthlib.flow import InstalledAppFlow
+    from morpheus_mailer import _email_valid
+    if not _email_valid(sender):
+        raise GoogleOAuthError("Unesi ispravnu Gmail adresu pošiljaoca.")
     path = Path(client_json_file)
     if not path.is_file() or path.stat().st_size > 65536:
         raise GoogleOAuthError("Neispravna ili prevelika OAuth JSON datoteka.")
@@ -107,7 +111,7 @@ def connect_google(client_json_file):
         )
     if not set(SCOPES).issubset(set(credentials.scopes or [])):
         raise GoogleOAuthError("Google nije odobrio Gmail slanje.")
-    _write_vault(config, credentials.to_json())
+    _write_vault(config, credentials.to_json(), sender)
     return True
 
 
@@ -121,7 +125,7 @@ def disconnect_google():
 def _credentials():
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
-    client, saved = _read_vault()
+    client, saved, sender = _read_vault()
     installed = client["installed"]
     # Construct only the fields needed by Google; refresh_token is in DPAPI vault.
     try:
@@ -132,7 +136,7 @@ def _credentials():
             raise GoogleOAuthError("Google OAuth Client ID se ne poklapa.")
         if credentials.expired or not credentials.valid:
             credentials.refresh(Request())
-            _write_vault(client, credentials.to_json())
+            _write_vault(client, credentials.to_json(), sender)
     except GoogleOAuthError:
         raise
     except Exception as error:
@@ -163,3 +167,8 @@ def send_via_gmail(message):
         ) from error
     finally:
         session.close()
+
+
+def configured_google_sender():
+    """User-configured From; Gmail API enforces account / send-as authorization."""
+    return _read_vault()[2]

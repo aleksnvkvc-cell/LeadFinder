@@ -148,7 +148,13 @@ def send_one(db_path, *, smtp_factory=None):
     Records delivery attempt before sending, so retries after crashes never
     silently duplicate an email. Failure requires explicit human review.
     """
-    host, port, user, password, sender = config_from_env()
+    from morpheus_google_oauth import has_connection, configured_google_sender
+    use_google = has_connection()
+    if use_google:
+        sender = configured_google_sender()
+        host = port = user = password = None
+    else:
+        host, port, user, password, sender = config_from_env()
     from leadfinder_global import connect
     db = connect(str(db_path))
     try:
@@ -168,19 +174,26 @@ def send_one(db_path, *, smtp_factory=None):
         message["To"] = recipient
         message["Subject"] = subject
         message.set_content(body)
-        transport = smtp_factory or (smtplib.SMTP_SSL if port == 465 else smtplib.SMTP)
-        tls_context = ssl.create_default_context()
-        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
         try:
-            client = transport(host, port, timeout=20, context=tls_context) if port == 465 and smtp_factory is None else transport(host, port, timeout=20)
-            with client as smtp:
-                if port == 587:
-                    smtp.ehlo()
-                    smtp.starttls(context=tls_context)
-                    smtp.ehlo()
-                smtp.login(user, password)
-                smtp.send_message(message)
-        except (smtplib.SMTPException, OSError, TimeoutError) as error:
+            if use_google:
+                from morpheus_google_oauth import send_via_gmail
+                send_via_gmail(message)
+            else:
+                transport = smtp_factory or (smtplib.SMTP_SSL if port == 465 else smtplib.SMTP)
+                tls_context = ssl.create_default_context()
+                tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+                client = (transport(host, port, timeout=20, context=tls_context)
+                          if port == 465 and smtp_factory is None
+                          else transport(host, port, timeout=20))
+                with client as smtp:
+                    if port == 587:
+                        smtp.ehlo()
+                        smtp.starttls(context=tls_context)
+                        smtp.ehlo()
+                    smtp.login(user, password)
+                    smtp.send_message(message)
+        except Exception as error:
+            # Gmail API / OAuth errors can occur after remote acceptance; no auto-retry.
             # Could have reached the SMTP provider; never retry without review.
             with db:
                 db.execute("UPDATE outreach_delivery SET state='needs_review',detail=? WHERE osm_id=?",
@@ -188,10 +201,10 @@ def send_one(db_path, *, smtp_factory=None):
             return False, "Neuspešno/neizvesno slanje; potrebna ručna provera u Sent folderu."
         with db:
             db.execute(
-                "UPDATE outreach_delivery SET state='sent',sent_at=?,detail='SMTP accepted' WHERE osm_id=?",
-                (_utc_now().isoformat(timespec="seconds"), lead_id)
+                "UPDATE outreach_delivery SET state='sent',sent_at=?,detail=? WHERE osm_id=?",
+                (_utc_now().isoformat(timespec="seconds"), "Gmail API accepted" if use_google else "SMTP accepted", lead_id)
             )
-        return True, f"SMTP prihvatio poruku za {recipient}. Proveri isporuku u pošti."
+        return True, f"{'Gmail API' if use_google else 'SMTP'} prihvatio poruku za {recipient}. Proveri isporuku u pošti."
     finally:
         db.close()
 

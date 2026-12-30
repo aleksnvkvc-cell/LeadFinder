@@ -515,6 +515,20 @@ class GlobalLeadWindow(tk.Toplevel):
             self.auto_email.set(False)
             messagebox.showerror("SMTP nije podešen", str(error), parent=self)
             return
+        if manual:
+            with closing(self.db()) as db:
+                preview, reason = next_eligible_preview(db)
+            if not preview:
+                messagebox.showinfo("Provera poruke", reason, parent=self)
+                return
+            message = (
+                "Primalac: " + preview["recipient"] + "\\n"
+                "Naslov: " + preview["subject"] + "\\n\\n"
+                "TEKST PORUKE:\\n" + preview["body"] + "\\n\\n"
+                "Pošalji ovu odobrenu poruku?"
+            )
+            if not messagebox.askyesno("Pregled pre slanja", message, parent=self):
+                return
         self._manual_email = bool(manual)
         self._sending_email = True
         threading.Thread(target=self._email_worker, daemon=True).start()

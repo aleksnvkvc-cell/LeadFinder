@@ -38,26 +38,46 @@ def ensure_delivery_table(db):
     db.executescript(DELIVERY_SCHEMA)
 
 
-def config_from_env():
-    host = os.environ.get("MORPHEUS_SMTP_HOST", "").strip()
-    port_raw = os.environ.get("MORPHEUS_SMTP_PORT", "587").strip()
-    user = os.environ.get("MORPHEUS_SMTP_USER", "").strip()
-    password = os.environ.get("MORPHEUS_SMTP_PASSWORD", "")
-    sender = os.environ.get("MORPHEUS_FROM_EMAIL", user).strip()
-    try:
-        port = int(port_raw)
-    except ValueError as e:
-        raise DeliveryError("SMTP port mora biti broj.") from e
-    if not host or not 0 < port <= 65535 or not user or not password:
-        raise DeliveryError(
-            "Podesi MORPHEUS_SMTP_HOST, MORPHEUS_SMTP_PORT, "
-            "MORPHEUS_SMTP_USER i MORPHEUS_SMTP_PASSWORD u Windows okruženju."
-        )
-    if not _email_valid(sender):
-        raise DeliveryError("MORPHEUS_FROM_EMAIL nije ispravna email adresa.")
-    if port not in (465, 587):
-        raise DeliveryError("Koristi SMTP port 465 (TLS) ili 587 (STARTTLS).")
+def validate_smtp_config(host, port, user, password, sender):
+    """Fail closed for malformed credentials and unsupported plaintext ports."""
+    if not isinstance(host, str) or not re.fullmatch(
+        r"(?=.{1,253}$)[A-Za-z0-9.-]+", host
+    ) or host.startswith(("-", ".")) or host.endswith(("-", ".")) or ".." in host:
+        raise DeliveryError("Neispravan SMTP server.")
+    if not isinstance(port, int) or port not in (465, 587):
+        raise DeliveryError("Dozvoljeni su samo SMTP portovi 465 (TLS) i 587 (STARTTLS).")
+    if not _email_valid(user) or not _email_valid(sender):
+        raise DeliveryError("SMTP korisnik i adresa pošiljaoca moraju biti ispravni emailovi.")
+    if not isinstance(password, str) or not password or any(c in password for c in "\r\n\x00"):
+        raise DeliveryError("Nedostaje ispravna SMTP lozinka.")
     return host, port, user, password, sender
+
+
+def config_from_env():
+    """Use complete launch-environment overrides, otherwise Windows DPAPI vault."""
+    keys = ("MORPHEUS_SMTP_HOST", "MORPHEUS_SMTP_PORT",
+            "MORPHEUS_SMTP_USER", "MORPHEUS_SMTP_PASSWORD",
+            "MORPHEUS_FROM_EMAIL")
+    supplied = any(os.environ.get(key, "").strip() for key in keys)
+    if supplied:
+        host = os.environ.get(keys[0], "").strip()
+        port_raw = os.environ.get(keys[1], "587").strip()
+        user = os.environ.get(keys[2], "").strip()
+        password = os.environ.get(keys[3], "")
+        sender = os.environ.get(keys[4], user).strip()
+        try:
+            port = int(port_raw)
+        except ValueError as error:
+            raise DeliveryError("SMTP port mora biti broj.") from error
+        if not host or not user or not password:
+            raise DeliveryError("SMTP promenljive nisu kompletne; ili ih ukloni ili koristi Email Settings.")
+        return validate_smtp_config(host, port, user, password, sender)
+
+    from morpheus_secure_settings import load_settings
+    saved = load_settings()
+    if saved is None:
+        raise DeliveryError("SMTP nije podešen. Otvori EMAIL SETTINGS i sačuvaj Gmail podatke.")
+    return validate_smtp_config(*saved)
 
 
 def _email_valid(value):
@@ -149,12 +169,14 @@ def send_one(db_path, *, smtp_factory=None):
         message["Subject"] = subject
         message.set_content(body)
         transport = smtp_factory or (smtplib.SMTP_SSL if port == 465 else smtplib.SMTP)
+        tls_context = ssl.create_default_context()
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
         try:
-            client = transport(host, port, timeout=20, context=ssl.create_default_context()) if port == 465 and smtp_factory is None else transport(host, port, timeout=20)
+            client = transport(host, port, timeout=20, context=tls_context) if port == 465 and smtp_factory is None else transport(host, port, timeout=20)
             with client as smtp:
                 if port == 587:
                     smtp.ehlo()
-                    smtp.starttls(context=ssl.create_default_context())
+                    smtp.starttls(context=tls_context)
                     smtp.ehlo()
                 smtp.login(user, password)
                 smtp.send_message(message)
@@ -162,7 +184,7 @@ def send_one(db_path, *, smtp_factory=None):
             # Could have reached the SMTP provider; never retry without review.
             with db:
                 db.execute("UPDATE outreach_delivery SET state='needs_review',detail=? WHERE osm_id=?",
-                           (f"{type(error).__name__}: {str(error)[:240]}", lead_id))
+                           (type(error).__name__, lead_id))
             return False, "Neuspešno/neizvesno slanje; potrebna ručna provera u Sent folderu."
         with db:
             db.execute(

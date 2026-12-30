@@ -165,7 +165,7 @@ def next_eligible_preview(db):
     candidate, reason = _eligible(db, _utc_now())
     if candidate:
         return dict(osm_id=candidate[0], recipient=candidate[1],
-                    subject=candidate[2]), ""
+                    subject=candidate[2], body=candidate[3]), ""
     return None, reason
 
 

@@ -80,6 +80,15 @@ def config_from_env():
     return validate_smtp_config(*saved)
 
 
+def check_transport_config():
+    """Verify local OAuth connection exists or SMTP credentials are configured."""
+    from morpheus_google_oauth import has_connection, configured_google_sender
+    if has_connection():
+        return "Gmail OAuth2: " + configured_google_sender()
+    config_from_env()
+    return "SMTP"
+
+
 def _email_valid(value):
     if not isinstance(value, str) or not value or any(c in value for c in "\r\n,;"):
         return False

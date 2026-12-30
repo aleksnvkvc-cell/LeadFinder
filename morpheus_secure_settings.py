@@ -35,6 +35,8 @@ def _protect(raw, *, decrypt=False):
     destination = _Blob()
     crypt = ctypes.windll.crypt32
     kernel = ctypes.windll.kernel32
+    kernel.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel.LocalFree.restype = ctypes.c_void_p
     function = crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
     args = ((ctypes.byref(source), None, None, None, None, 0,
              ctypes.byref(destination)) if decrypt

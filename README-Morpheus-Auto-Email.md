@@ -2,6 +2,25 @@
 
 Morpheus now supports **opt-in SMTP delivery of individually reviewed outreach proposals**. This is not a bulk cold-email harvester. It never automatically determines that marketing to a lead is lawful.
 
+## Confirming exactly what was sent
+
+For **Pošalji 1 odobrenu**, Morpheus displays the full approved
+recipient, subject and message body **before** sending. A confirmation
+dialog asks whether to submit it. After the attempt, a result dialog
+shows provider acceptance or an uncertain/failed result.
+
+Use the fixed upper toolbar button **ISTORIJA PORUKA** to inspect
+previous attempts: recipient, UTC attempt and acceptance timestamps,
+state, subject, and **the exact body snapshot** from that attempt. For
+successful Gmail API sends the response **Gmail Message ID** is stored
+and shown. SMTP sends have no Gmail API ID, and older attempts made
+before this version may not have a body snapshot.
+
+**PRIHVAĆENO** means Gmail API or SMTP server accepted the message; it
+does not prove delivery to the recipient's inbox, that the message was
+opened, or that the recipient is interested. Uncertain attempts remain
+**PROVERITI** and are not automatically retried.
+
 ## Google OAuth2: Gmail API sending without App Password (recommended)
 
 This build supports Google OAuth2 sign-in through your normal browser. The

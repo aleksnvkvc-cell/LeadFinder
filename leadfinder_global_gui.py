@@ -71,6 +71,10 @@ class GlobalLeadWindow(tk.Toplevel):
             top_header, text="✉ EMAIL SETTINGS", command=self.open_email_settings
         )
         self.email_settings_button.place(relx=1.0, x=-225, y=22, anchor="ne")
+        self.email_history_button = ttk.Button(
+            top_header, text="✉ ISTORIJA PORUKA", command=self.show_delivery_history
+        )
+        self.email_history_button.place(relx=1.0, x=-427, y=22, anchor="ne")
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
@@ -113,7 +117,6 @@ class GlobalLeadWindow(tk.Toplevel):
         ttk.Checkbutton(actions, text="AUTO EMAIL (approved only)", variable=self.auto_email,
                         command=self.toggle_auto_email).pack(side="left", padx=10)
         ttk.Button(actions, text="Pošalji 1 odobrenu", command=lambda: self.dispatch_email(manual=True)).pack(side="left", padx=4)
-        ttk.Button(actions, text="ISTORIJA PORUKA", command=self.show_delivery_history).pack(side="left", padx=4)
 
 
         table_canvas, table_frame = rounded_panel(self, radius=18, padding=12)

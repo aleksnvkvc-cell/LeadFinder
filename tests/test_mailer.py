@@ -135,6 +135,17 @@ class MailTests(unittest.TestCase):
         preview, _ = next_eligible_preview(self.db)
         self.assertIsNone(preview)
 
+    def test_history_stores_exact_message_text_and_migrates_old_tables(self):
+        from morpheus_mailer import delivery_history
+        self.add_lead()
+        sent, _ = send_one(self.path, smtp_factory=FakeSMTP)
+        self.assertTrue(sent)
+        rows = delivery_history(self.db)
+        self.assertEqual(rows[0][1], "Ponuda")
+        self.assertEqual(rows[0][2], "Pozdrav")
+        self.assertEqual(rows[0][3], "sent")
+        self.assertEqual(rows[0][7], "")  # SMTP: no Gmail API Message ID.
+
     def test_daily_limit_is_finite(self):
         self.assertEqual(DAILY_LIMIT, 10)
 

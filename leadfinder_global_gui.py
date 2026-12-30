@@ -20,6 +20,7 @@ from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header, rounde
 from updater_v1 import show_update_dialog
 from morpheus_search import scan as morpheus_scan, score_saved_row
 from morpheus_mailer import config_from_env, next_eligible_preview, send_one
+from morpheus_secure_settings import load_settings, save_settings, delete_settings, SecureSettingsError
 from morpheus_autopilot import import_optin_csv, check_candidate_health
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
                               publish_preview, review_website, submit_contact)
@@ -64,6 +65,10 @@ class GlobalLeadWindow(tk.Toplevel):
             command=lambda: show_update_dialog(self)
         )
         self.update_button.place(relx=1.0, x=-16, y=22, anchor="ne")
+        self.email_settings_button = ttk.Button(
+            top_header, text="✉ EMAIL SETTINGS", command=self.open_email_settings
+        )
+        self.email_settings_button.place(relx=1.0, x=-225, y=22, anchor="ne")
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
@@ -211,6 +216,79 @@ class GlobalLeadWindow(tk.Toplevel):
             steps = -max(1, abs(delta) // 120) if delta > 0 else max(1, abs(delta) // 120)
         self.table.yview_scroll(steps, "units")
         return "break"
+
+    def open_email_settings(self):
+        """Configure provider SMTP without showing or storing a plaintext secret."""
+        dialog = tk.Toplevel(self)
+        dialog.title("Morpheus // Email Settings")
+        dialog.geometry("550x370")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.configure(bg=BACKGROUND)
+        dialog.columnconfigure(1, weight=1)
+        fields = (
+            ("SMTP host", "smtp.gmail.com"),
+            ("Port (TLS)", "587"),
+            ("Email / user", "neodesignserbia@gmail.com"),
+            ("From email", "neodesignserbia@gmail.com"),
+        )
+        entries = []
+        try:
+            saved = load_settings()
+        except SecureSettingsError as error:
+            saved = None
+            messagebox.showwarning("Email Settings", str(error), parent=dialog)
+        values = (
+            (saved[0], str(saved[1]), saved[2], saved[4])
+            if saved else tuple(value for _, value in fields)
+        )
+        for i, ((label, _), value) in enumerate(zip(fields, values)):
+            ttk.Label(dialog, text=label).grid(row=i, column=0, sticky="w", padx=16, pady=9)
+            entry = ttk.Entry(dialog)
+            entry.insert(0, value)
+            entry.grid(row=i, column=1, sticky="ew", padx=(8, 16), pady=9)
+            entries.append(entry)
+        ttk.Label(dialog, text="Google App Password").grid(
+            row=4, column=0, sticky="w", padx=16, pady=9)
+        secret = ttk.Entry(dialog, show="*")
+        secret.grid(row=4, column=1, sticky="ew", padx=(8, 16), pady=9)
+        ttk.Label(
+            dialog,
+            text="Lozinka se čuva šifrovana Windows DPAPI zaštitom korisničkog naloga.\\n"
+                 "Ovo je SMTP sa TLS zaštitom, ne Gmail OAuth2.",
+            style="Muted.TLabel",
+        ).grid(row=5, column=0, columnspan=2, sticky="w", padx=16, pady=9)
+
+        def save():
+            try:
+                host, port, user, sender = (entry.get().strip() for entry in entries)
+                save_settings(host, int(port), user, secret.get().replace(" ", ""), sender)
+            except (ValueError, SecureSettingsError, RuntimeError) as error:
+                messagebox.showerror("Email Settings", str(error), parent=dialog)
+                return
+            secret.delete(0, "end")
+            messagebox.showinfo("Email Settings",
+                                "SMTP podaci su bezbedno sačuvani za ovaj Windows nalog. "
+                                "Koristi 'Pošalji 1 odobrenu' za probu.",
+                                parent=dialog)
+            dialog.destroy()
+
+        def remove():
+            if messagebox.askyesno("Email Settings", "Ukloniti sačuvanu SMTP lozinku?",
+                                   parent=dialog):
+                try:
+                    delete_settings()
+                except SecureSettingsError as error:
+                    messagebox.showerror("Email Settings", str(error), parent=dialog)
+                else:
+                    dialog.destroy()
+
+        footer = ttk.Frame(dialog, padding=12)
+        footer.grid(row=6, column=0, columnspan=2, sticky="e")
+        ttk.Button(footer, text="Ukloni podešavanja", command=remove).pack(side="left", padx=5)
+        ttk.Button(footer, text="Sačuvaj", style="Accent.TButton", command=save).pack(side="left", padx=5)
+        ttk.Button(footer, text="Zatvori", command=dialog.destroy).pack(side="left", padx=5)
+        dialog.grab_set()
 
     def open_offer_editor(self):
         self.offer_editor.deiconify()

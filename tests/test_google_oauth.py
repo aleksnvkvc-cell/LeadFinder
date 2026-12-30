@@ -97,6 +97,16 @@ class OAuthSecurityTests(unittest.TestCase):
             self.assertEqual(gmail.call_args.args[0]["From"],
                              "neodesignserbia@gmail.com")
             smtp_config.assert_not_called()
+        db = connect(str(self.db_path))
+        try:
+            from morpheus_mailer import delivery_history
+            entries = delivery_history(db)
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0][2], "Hello")
+            self.assertEqual(entries[0][3], "sent")
+            self.assertEqual(entries[0][7], "gmail-message-id")
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":

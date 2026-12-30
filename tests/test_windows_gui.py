@@ -40,6 +40,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertTrue(update.winfo_ismapped())
                 self.assertGreater(update.winfo_width(), 90)
                 self.assertTrue(window.email_settings_button.winfo_ismapped())
+                self.assertTrue(callable(window.show_delivery_history))
                 self.assertGreater(window.email_settings_button.winfo_width(), 60)
                 update_x = update.winfo_rootx() - window.winfo_rootx()
                 self.assertGreaterEqual(update_x, 0)

@@ -19,8 +19,10 @@ from leadfinder_global import (
 from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header, rounded_panel
 from updater_v1 import show_update_dialog
 from morpheus_search import scan as morpheus_scan, score_saved_row
-from morpheus_mailer import config_from_env, next_eligible_preview, send_one
+from morpheus_mailer import check_transport_config, next_eligible_preview, send_one, delivery_history
 from morpheus_secure_settings import load_settings, save_settings, delete_settings, SecureSettingsError
+from morpheus_google_oauth import (connect_google, disconnect_google,
+                                   has_connection, configured_google_sender)
 from morpheus_autopilot import import_optin_csv, check_candidate_health
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
                               publish_preview, review_website, submit_contact)
@@ -69,6 +71,10 @@ class GlobalLeadWindow(tk.Toplevel):
             top_header, text="✉ EMAIL SETTINGS", command=self.open_email_settings
         )
         self.email_settings_button.place(relx=1.0, x=-225, y=22, anchor="ne")
+        self.email_history_button = ttk.Button(
+            top_header, text="✉ ISTORIJA PORUKA", command=self.show_delivery_history
+        )
+        self.email_history_button.place(relx=1.0, x=-427, y=22, anchor="ne")
 
         controls = ttk.Frame(self, padding=12)
         controls.grid(row=1, column=0, sticky="ew")
@@ -110,7 +116,7 @@ class GlobalLeadWindow(tk.Toplevel):
         ttk.Button(actions, text="AUTO CHECK", command=self.check_outreach).pack(side="left", padx=5)
         ttk.Checkbutton(actions, text="AUTO EMAIL (approved only)", variable=self.auto_email,
                         command=self.toggle_auto_email).pack(side="left", padx=10)
-        ttk.Button(actions, text="Pošalji 1 odobrenu", command=self.dispatch_email).pack(side="left", padx=4)
+        ttk.Button(actions, text="Pošalji 1 odobrenu", command=lambda: self.dispatch_email(manual=True)).pack(side="left", padx=4)
 
 
         table_canvas, table_frame = rounded_panel(self, radius=18, padding=12)
@@ -218,10 +224,10 @@ class GlobalLeadWindow(tk.Toplevel):
         return "break"
 
     def open_email_settings(self):
-        """Configure provider SMTP without showing or storing a plaintext secret."""
+        """Configure Google OAuth2 send-only connection or optional legacy SMTP."""
         dialog = tk.Toplevel(self)
         dialog.title("Morpheus // Email Settings")
-        dialog.geometry("550x370")
+        dialog.geometry("570x465")
         dialog.resizable(False, False)
         dialog.transient(self)
         dialog.configure(bg=BACKGROUND)
@@ -248,14 +254,14 @@ class GlobalLeadWindow(tk.Toplevel):
             entry.insert(0, value)
             entry.grid(row=i, column=1, sticky="ew", padx=(8, 16), pady=9)
             entries.append(entry)
-        ttk.Label(dialog, text="Google App Password").grid(
+        ttk.Label(dialog, text="App Password (samo SMTP)").grid(
             row=4, column=0, sticky="w", padx=16, pady=9)
         secret = ttk.Entry(dialog, show="*")
         secret.grid(row=4, column=1, sticky="ew", padx=(8, 16), pady=9)
         ttk.Label(
             dialog,
-            text="Lozinka se čuva šifrovana Windows DPAPI zaštitom korisničkog naloga.\\n"
-                 "Ovo je SMTP sa TLS zaštitom, ne Gmail OAuth2.",
+            text="Preporučeno: Google OAuth2 — bez App Password lozinke.\\n"
+                 "SMTP lozinka je samo opciona, za stariji način povezivanja.",
             style="Muted.TLabel",
         ).grid(row=5, column=0, columnspan=2, sticky="w", padx=16, pady=9)
 
@@ -282,6 +288,73 @@ class GlobalLeadWindow(tk.Toplevel):
                     messagebox.showerror("Email Settings", str(error), parent=dialog)
                 else:
                     dialog.destroy()
+
+        def connect_oauth():
+            path = filedialog.askopenfilename(
+                title="Google Desktop OAuth Client JSON",
+                filetypes=[("Google OAuth JSON", "*.json")], parent=dialog
+            )
+            if not path:
+                return
+            address = entries[2].get().strip()
+            sender = entries[3].get().strip()
+            if address.casefold() != sender.casefold():
+                messagebox.showerror("Google OAuth2",
+                                     "USER i FROM EMAIL moraju biti ista Gmail adresa.",
+                                     parent=dialog)
+                return
+            google_button.configure(state="disabled")
+            oauth_status.set("Otvoriće se Google prijava u browseru…")
+
+            def worker():
+                try:
+                    connect_google(path, address)
+                    ok, msg = True, "Google OAuth2 povezan. App Password nije potreban."
+                except Exception:
+                    ok, msg = False, ("Google prijava nije završena. Proveri Desktop OAuth "
+                                      "JSON, Gmail API, test korisnike i Google prijavu.")
+                def finish():
+                    if not dialog.winfo_exists():
+                        return
+                    google_button.configure(state="normal")
+                    oauth_status.set("Povezano: " + address if ok else "Nije povezano")
+                    if ok:
+                        messagebox.showinfo("Google OAuth2", msg, parent=dialog)
+                    else:
+                        messagebox.showerror("Google OAuth2", msg, parent=dialog)
+                try:
+                    self.after(0, finish)
+                except RuntimeError:
+                    pass
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def disconnect_oauth():
+            if not messagebox.askyesno("Google OAuth2",
+                                       "Ukloniti lokalnu Google OAuth konekciju?",
+                                       parent=dialog):
+                return
+            try:
+                disconnect_google()
+            except Exception:
+                messagebox.showerror("Google OAuth2", "Ne mogu da uklonim token.",
+                                     parent=dialog)
+            else:
+                oauth_status.set("Nije povezano")
+
+        oauth_status = tk.StringVar(value="Nije povezano")
+        if has_connection():
+            try:
+                oauth_status.set("Povezano: " + configured_google_sender())
+            except Exception:
+                oauth_status.set("Konekcija zahteva ponovno povezivanje")
+        google_button = ttk.Button(dialog, text="Poveži Google OAuth2",
+                                   style="Accent.TButton", command=connect_oauth)
+        google_button.grid(row=7, column=0, sticky="w", padx=16, pady=8)
+        ttk.Label(dialog, textvariable=oauth_status, style="Muted.TLabel").grid(
+            row=7, column=1, sticky="w", padx=8)
+        ttk.Button(dialog, text="Isključi Google", command=disconnect_oauth).grid(
+            row=8, column=0, sticky="w", padx=16, pady=4)
 
         footer = ttk.Frame(dialog, padding=12)
         footer.grid(row=6, column=0, columnspan=2, sticky="e")
@@ -344,10 +417,69 @@ class GlobalLeadWindow(tk.Toplevel):
             parent=self,
         )
 
+    def show_delivery_history(self):
+        """Show exact stored message text and Gmail provider acknowledgement."""
+        with closing(self.db()) as db:
+            entries = delivery_history(db)
+        dialog = tk.Toplevel(self)
+        dialog.title("Morpheus // Istorija poruka")
+        dialog.geometry("900x610")
+        dialog.minsize(650, 400)
+        dialog.transient(self)
+        dialog.columnconfigure(0, weight=1)
+        dialog.rowconfigure(1, weight=1)
+        ttk.Label(dialog, text="Gmail API prihvaćeno ≠ isporučeno u inbox.",
+                  style="Muted.TLabel", padding=10).grid(row=0, column=0, sticky="ew")
+        table_frame = ttk.Frame(dialog)
+        table_frame.grid(row=1, column=0, sticky="nsew", padx=10)
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
+        names = ("Datum (UTC)", "Primalac", "Status", "Naslov")
+        table = ttk.Treeview(table_frame, columns=names, show="headings", height=10)
+        for key, width in zip(names, (170, 230, 140, 270)):
+            table.heading(key, text=key)
+            table.column(key, width=width)
+        table.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(table_frame, orient="vertical", command=table.yview)
+        sb.grid(row=0, column=1, sticky="ns")
+        table.configure(yscrollcommand=sb.set)
+        for i, item in enumerate(entries):
+            recipient, subject, body, state, attempted, sent, detail, mid = item
+            status = {"sent": "PRIHVAĆENO", "sending": "U TOKU",
+                      "needs_review": "PROVERITI"}.get(state, state)
+            table.insert("", "end", iid=str(i), values=(attempted, recipient, status, subject))
+        meta = tk.StringVar(value="Izaberi poruku da vidiš tekst i potvrdu.")
+        ttk.Label(dialog, textvariable=meta, padding=8).grid(row=2, column=0, sticky="ew")
+        body_view = tk.Text(dialog, height=11, wrap="word", bg=SURFACE, fg=INK,
+                            relief="flat", padx=10, pady=10)
+        body_view.grid(row=3, column=0, sticky="nsew", padx=10, pady=5)
+        dialog.rowconfigure(3, weight=1)
+        body_view.configure(state="disabled")
+
+        def select(event=None):
+            selection = table.selection()
+            if not selection:
+                return
+            recipient, subject, body, state, attempted, sent, detail, mid = entries[int(selection[0])]
+            meta.set(
+                f"Primalac: {recipient} | Pokušaj UTC: {attempted} | "
+                f"Prihvaćeno UTC: {sent or 'nije potvrđeno'} | "
+                f"Gmail Message ID: {mid or 'nema'} | {detail}"
+            )
+            body_view.configure(state="normal")
+            body_view.delete("1.0", "end")
+            body_view.insert("1.0", f"Naslov: {subject}\\n\\n{body or '[Nije sačuvan tekst pre ove verzije]'}")
+            body_view.configure(state="disabled")
+
+        table.bind("<<TreeviewSelect>>", select)
+        if entries:
+            table.selection_set("0")
+            select()
+
     def toggle_auto_email(self):
         if self.auto_email.get():
             try:
-                config_from_env()
+                check_transport_config()
                 with closing(self.db()) as db:
                     candidate, reason = next_eligible_preview(db)
             except Exception as error:
@@ -374,15 +506,30 @@ class GlobalLeadWindow(tk.Toplevel):
         else:
             self.status.set("AUTO EMAIL OFF — nova slanja su zaustavljena.")
 
-    def dispatch_email(self):
+    def dispatch_email(self, manual=False):
         if self._sending_email:
             return
         try:
-            config_from_env()
+            check_transport_config()
         except Exception as error:
             self.auto_email.set(False)
             messagebox.showerror("SMTP nije podešen", str(error), parent=self)
             return
+        if manual:
+            with closing(self.db()) as db:
+                preview, reason = next_eligible_preview(db)
+            if not preview:
+                messagebox.showinfo("Provera poruke", reason, parent=self)
+                return
+            message = (
+                "Primalac: " + preview["recipient"] + "\\n"
+                "Naslov: " + preview["subject"] + "\\n\\n"
+                "TEKST PORUKE:\\n" + preview["body"] + "\\n\\n"
+                "Pošalji ovu odobrenu poruku?"
+            )
+            if not messagebox.askyesno("Pregled pre slanja", message, parent=self):
+                return
+        self._manual_email = bool(manual)
         self._sending_email = True
         threading.Thread(target=self._email_worker, daemon=True).start()
 
@@ -400,6 +547,10 @@ class GlobalLeadWindow(tk.Toplevel):
         self._sending_email = False
         self.status.set(note)
         self.refresh()
+        if getattr(self, "_manual_email", False):
+            messagebox.showinfo("Rezultat slanja" if sent else "Provera slanja",
+                                note + "\\nDetalji i tekst: ISTORIJA PORUKA.", parent=self)
+        self._manual_email = False
         if self.auto_email.get():
             # One message per cycle; never run an uncontrolled campaign.
             self.after(75000 if sent else 300000, self._auto_email_tick)

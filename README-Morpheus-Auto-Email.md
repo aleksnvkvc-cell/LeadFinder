@@ -2,7 +2,68 @@
 
 Morpheus now supports **opt-in SMTP delivery of individually reviewed outreach proposals**. This is not a bulk cold-email harvester. It never automatically determines that marketing to a lead is lawful.
 
-## Secure Windows Email Settings (recommended)
+## Confirming exactly what was sent
+
+For **Pošalji 1 odobrenu**, Morpheus displays the full approved
+recipient, subject and message body **before** sending. A confirmation
+dialog asks whether to submit it. After the attempt, a result dialog
+shows provider acceptance or an uncertain/failed result.
+
+Use the fixed upper toolbar button **ISTORIJA PORUKA** to inspect
+previous attempts: recipient, UTC attempt and acceptance timestamps,
+state, subject, and **the exact body snapshot** from that attempt. For
+successful Gmail API sends the response **Gmail Message ID** is stored
+and shown. SMTP sends have no Gmail API ID, and older attempts made
+before this version may not have a body snapshot.
+
+**PRIHVAĆENO** means Gmail API or SMTP server accepted the message; it
+does not prove delivery to the recipient's inbox, that the message was
+opened, or that the recipient is interested. Uncertain attempts remain
+**PROVERITI** and are not automatically retried.
+
+## Google OAuth2: Gmail API sending without App Password (recommended)
+
+This build supports Google OAuth2 sign-in through your normal browser. The
+app requests only `https://www.googleapis.com/auth/gmail.send` and uses
+the Gmail API to send; no SMTP password, inbox read or full-mail scope.
+
+**One-time Google Cloud project setup is required; Google will not allow
+an arbitrary unpublished desktop app to sign in without an OAuth client.**
+
+1. Visit [Google Cloud Console](https://console.cloud.google.com/), create
+   or select your own project. Enable the **Gmail API**.
+2. In **Google Auth Platform** configure Branding and Audience (external
+   testing for a personal consumer Gmail account). Add
+   `neodesignserbia@gmail.com` as a test user when the app is in Testing.
+3. Under Clients create an **OAuth Client ID**, application type
+   **Desktop app**; download its JSON configuration file to your PC.
+   Do **not** upload OAuth files, access tokens or refresh tokens to GitHub.
+4. Install the new Windows EXE, open **EMAIL SETTINGS**,
+   verify the email address, then click **Poveži Google OAuth2**.
+   Select the downloaded Desktop OAuth JSON. Your default browser opens
+   the Google consent screen; choose the matching Gmail account and
+   explicitly approve Gmail sending.
+5. Morpheus encrypts the OAuth refresh token and associated client
+   metadata using Windows user-scoped DPAPI. The Google API token is
+   refreshed automatically when necessary. The App Password field is
+   **not needed** for Gmail OAuth.
+6. First use **Pošalji 1 odobrenu** on a controlled, approved test address,
+   check Sent and the recipient Inbox. Enable AUTO EMAIL only after
+   confirming the test.
+
+Google verification requirements vary with OAuth app status and scope;
+in Testing, authorization may expire and Google may require you to
+reconnect. Other users may require verification before broader public
+release. OAuth does not bypass Gmail quotas, anti-spam policy, or legal
+consent requirements for commercial messages.
+
+If OAuth is connected, Morpheus **does not fall back** to SMTP after an
+OAuth or Gmail API failure. Disconnecting Google removes the local
+OAuth vault; to revoke Google-side access also use your Google Account's
+third-party connection settings. Existing optional SMTP mode remains
+available for other providers.
+
+## Legacy SMTP settings (optional)
 
 Open the top-right **EMAIL SETTINGS** button in Morpheus.
 The Gmail defaults are provided as a starting point: `smtp.gmail.com`,

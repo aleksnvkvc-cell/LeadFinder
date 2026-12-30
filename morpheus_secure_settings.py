@@ -13,7 +13,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 CONFIG_FILE = Path.home() / ".morpheus-smtp.json"
-MAX_SECRET_BYTES = 2048
+MAX_SECRET_BYTES = 65536
 
 
 class SecureSettingsError(RuntimeError):

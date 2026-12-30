@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS outreach_delivery (
     state TEXT NOT NULL CHECK(state IN ('sending','sent','needs_review')),
     attempted_at TEXT NOT NULL,
     sent_at TEXT,
-    detail TEXT NOT NULL DEFAULT ''
+    detail TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    transport_message_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_outreach_delivery_sent ON outreach_delivery(sent_at);
 """
@@ -36,6 +38,22 @@ class DeliveryError(RuntimeError):
 
 def ensure_delivery_table(db):
     db.executescript(DELIVERY_SCHEMA)
+    columns = {row[1] for row in db.execute("PRAGMA table_info(outreach_delivery)")}
+    for name in ("body", "transport_message_id"):
+        if name not in columns:
+            db.execute(f"ALTER TABLE outreach_delivery ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+
+
+def delivery_history(db, limit=100):
+    """Show exact attempted message text and provider receipt when available."""
+    ensure_delivery_table(db)
+    return db.execute("""
+        SELECT recipient, subject, body, state, attempted_at, sent_at,
+               detail, transport_message_id
+        FROM outreach_delivery
+        ORDER BY attempted_at DESC, rowid DESC LIMIT ?
+    """, (max(1, min(500, int(limit))),)).fetchall()
+
 
 
 def validate_smtp_config(host, port, user, password, sender):
@@ -78,6 +96,15 @@ def config_from_env():
     if saved is None:
         raise DeliveryError("SMTP nije podešen. Otvori EMAIL SETTINGS i sačuvaj Gmail podatke.")
     return validate_smtp_config(*saved)
+
+
+def check_transport_config():
+    """Verify local OAuth connection exists or SMTP credentials are configured."""
+    from morpheus_google_oauth import has_connection, configured_google_sender
+    if has_connection():
+        return "Gmail OAuth2: " + configured_google_sender()
+    config_from_env()
+    return "SMTP"
 
 
 def _email_valid(value):
@@ -138,7 +165,7 @@ def next_eligible_preview(db):
     candidate, reason = _eligible(db, _utc_now())
     if candidate:
         return dict(osm_id=candidate[0], recipient=candidate[1],
-                    subject=candidate[2]), ""
+                    subject=candidate[2], body=candidate[3]), ""
     return None, reason
 
 
@@ -148,7 +175,13 @@ def send_one(db_path, *, smtp_factory=None):
     Records delivery attempt before sending, so retries after crashes never
     silently duplicate an email. Failure requires explicit human review.
     """
-    host, port, user, password, sender = config_from_env()
+    from morpheus_google_oauth import has_connection, configured_google_sender
+    use_google = has_connection()
+    if use_google:
+        sender = configured_google_sender()
+        host = port = user = password = None
+    else:
+        host, port, user, password, sender = config_from_env()
     from leadfinder_global import connect
     db = connect(str(db_path))
     try:
@@ -160,27 +193,35 @@ def send_one(db_path, *, smtp_factory=None):
                 return False, reason
             lead_id, recipient, subject, body = candidate
             db.execute("""
-                INSERT INTO outreach_delivery(osm_id,recipient,subject,state,attempted_at)
-                VALUES(?,?,?,'sending',?)
-            """, (lead_id, recipient, subject, now.isoformat(timespec="seconds")))
+                INSERT INTO outreach_delivery(osm_id,recipient,subject,state,attempted_at,body)
+                VALUES(?,?,?,'sending',?,?)
+            """, (lead_id, recipient, subject, now.isoformat(timespec="seconds"), body))
         message = EmailMessage()
         message["From"] = sender
         message["To"] = recipient
         message["Subject"] = subject
         message.set_content(body)
-        transport = smtp_factory or (smtplib.SMTP_SSL if port == 465 else smtplib.SMTP)
-        tls_context = ssl.create_default_context()
-        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        transport_id = ''
         try:
-            client = transport(host, port, timeout=20, context=tls_context) if port == 465 and smtp_factory is None else transport(host, port, timeout=20)
-            with client as smtp:
-                if port == 587:
-                    smtp.ehlo()
-                    smtp.starttls(context=tls_context)
-                    smtp.ehlo()
-                smtp.login(user, password)
-                smtp.send_message(message)
-        except (smtplib.SMTPException, OSError, TimeoutError) as error:
+            if use_google:
+                from morpheus_google_oauth import send_via_gmail
+                transport_id = send_via_gmail(message)
+            else:
+                transport = smtp_factory or (smtplib.SMTP_SSL if port == 465 else smtplib.SMTP)
+                tls_context = ssl.create_default_context()
+                tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+                client = (transport(host, port, timeout=20, context=tls_context)
+                          if port == 465 and smtp_factory is None
+                          else transport(host, port, timeout=20))
+                with client as smtp:
+                    if port == 587:
+                        smtp.ehlo()
+                        smtp.starttls(context=tls_context)
+                        smtp.ehlo()
+                    smtp.login(user, password)
+                    smtp.send_message(message)
+        except Exception as error:
+            # Gmail API / OAuth errors can occur after remote acceptance; no auto-retry.
             # Could have reached the SMTP provider; never retry without review.
             with db:
                 db.execute("UPDATE outreach_delivery SET state='needs_review',detail=? WHERE osm_id=?",
@@ -188,10 +229,11 @@ def send_one(db_path, *, smtp_factory=None):
             return False, "Neuspešno/neizvesno slanje; potrebna ručna provera u Sent folderu."
         with db:
             db.execute(
-                "UPDATE outreach_delivery SET state='sent',sent_at=?,detail='SMTP accepted' WHERE osm_id=?",
-                (_utc_now().isoformat(timespec="seconds"), lead_id)
+                "UPDATE outreach_delivery SET state='sent',sent_at=?,detail=?,transport_message_id=? WHERE osm_id=?",
+                (_utc_now().isoformat(timespec="seconds"), "Gmail API accepted" if use_google else "SMTP accepted", transport_id, lead_id)
             )
-        return True, f"SMTP prihvatio poruku za {recipient}. Proveri isporuku u pošti."
+        receipt = f" | Gmail ID: {transport_id}" if transport_id else ""
+        return True, f"{'Gmail API' if use_google else 'SMTP'} prihvatio poruku za {recipient}{receipt}. Isporuka u inbox nije potvrđena."
     finally:
         db.close()
 

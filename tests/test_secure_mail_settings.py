@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,13 @@ class SecureSettingsTests(unittest.TestCase):
             ))
             vault.delete_settings()
             self.assertFalse(self.file.exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "DPAPI requires Windows")
+    def test_real_windows_dpapi_roundtrip(self):
+        vault.save_settings("smtp.gmail.com", 587, "sender@example.com",
+                            "windows-test-only-secret", "sender@example.com")
+        self.assertNotIn("windows-test-only-secret", self.file.read_text("utf-8"))
+        self.assertEqual(vault.load_settings()[3], "windows-test-only-secret")
 
     def test_bad_ciphertext_fails_closed(self):
         self.file.write_text(json.dumps({

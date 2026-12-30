@@ -2,11 +2,40 @@
 
 Morpheus now supports **opt-in SMTP delivery of individually reviewed outreach proposals**. This is not a bulk cold-email harvester. It never automatically determines that marketing to a lead is lawful.
 
+## Secure Windows Email Settings (recommended)
+
+Open the top-right **EMAIL SETTINGS** button in Morpheus.
+The Gmail defaults are provided as a starting point: `smtp.gmail.com`,
+port `587` (STARTTLS), your own sending address, and a provider-issued
+**Google App Password** where the Google account permits this.
+
+Click **Sačuvaj** to store account settings. The app password is encrypted
+with **Windows DPAPI**, bound to your signed-in Windows profile, and cannot
+be read merely from the saved JSON file. The credentials remain on your
+PC, not in the repository or in a GitHub artifact. Opening the app by
+double-click retains access to this saved account. Use **Ukloni podešavanja**
+to delete locally stored data. Never enter your main Google password.
+
+The client uses certificate-validated TLS with minimum TLS 1.2 and accepts
+only ports 465 (implicit TLS) or 587 (STARTTLS). Provider errors are recorded
+by exception class only, to avoid leaking potentially sensitive details.
+
+**Limitations:** This is **not OAuth2**. Gmail OAuth2 requires configuring
+and authorizing a Google OAuth application; that is a separate feature.
+Windows DPAPI does not protect against malware already running under
+your Windows login, and the credential store is machine/profile specific.
+Your provider may also reject app-password authentication. SMTP acceptance
+does not prove inbox delivery.
+
+If you previously launched Morpheus with `MORPHEUS_SMTP_*` environment
+variables, those take priority over the saved settings. Launch the EXE
+normally (without those variables) to use the Email Settings vault.
+
 ## Getting started
 
 1. Prepare the lead and manually verify its business contact address and lawful basis for email.
 2. In Morpheus select the lead; choose **Sačuvaj proveru** after your own review, create the outreach draft and click **Odobri za izvoz**. This existing approval flag also authorizes queue eligibility for email sending **only when you later enable AUTO EMAIL**.
-3. Configure an SMTP account with permission to send messages. On Windows use your own account and provider-approved authentication (typically an app-specific password where supported). Do not commit a password into GitHub or share it with others.
+3. Recommended: set the SMTP account via **EMAIL SETTINGS** and Windows DPAPI; alternatively use environment variables for a single session. Do not commit secrets or share them.
 4. To configure the environment variables from PowerShell for the current session, *replace placeholders with values from your own provider*:
 
 ```powershell
@@ -29,7 +58,7 @@ For Gmail, SMTP password authentication may require a Google app password on an 
 - Maximum **10 attempts per UTC day** and **60 seconds minimum** between attempts, even after restarting.
 - At most one new message per UI cycle (75 seconds following success; 5-minute checks otherwise).
 - Send attempts are recorded in local SQLite *before* SMTP delivery to prevent repeated sends after a crash. After an ambiguous network error, the message is marked `needs_review` and is **not retried automatically**.
-- The UI never stores SMTP passwords in SQLite. Passwords are supplied by the launch environment, and there is no embedded account credential in the packaged EXE.
+- The UI never stores SMTP passwords in SQLite. The Windows settings panel stores DPAPI-encrypted ciphertext under the current Windows profile; alternatively passwords can be supplied through a temporary launch environment. There is no embedded account credential in the packaged EXE.
 - The SMTP provider accepting a message is not confirmation of delivery or a positive response; check the mailbox.
 - Closing the Morpheus window stops the local auto-dispatch loop. No cloud or unattended daemon is installed.
 - Morpheus does not inspect the incoming mailbox or detect interested replies yet; respond and arrange calls manually.

@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - feature/morpheus-google-oauth2
       - feature/morpheus-secure-mail-settings
       - feature/morpheus-niche-professions
       - feature/morpheus-updater-layout-v1

@@ -42,7 +42,8 @@ normally (without those variables) to use the Email Settings vault.
 $env:MORPHEUS_SMTP_HOST = "smtp.gmail.com"
 $env:MORPHEUS_SMTP_PORT = "587"
 $env:MORPHEUS_SMTP_USER = "your-sender@example.com"
-$env:MORPHEUS_SMTP_PASSWORD = "<your SMTP app-specific password>"
+$secure = Read-Host "Google App Password" -AsSecureString
+$env:MORPHEUS_SMTP_PASSWORD = [System.Net.NetworkCredential]::new("", $secure).Password.Replace(" ", "")
 $env:MORPHEUS_FROM_EMAIL = "your-sender@example.com"
 ./Morpheus.exe
 ```

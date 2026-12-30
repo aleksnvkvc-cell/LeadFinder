@@ -39,6 +39,8 @@ class DesktopTests(unittest.TestCase):
                 update = window.update_button
                 self.assertTrue(update.winfo_ismapped())
                 self.assertGreater(update.winfo_width(), 90)
+                self.assertTrue(window.email_settings_button.winfo_ismapped())
+                self.assertGreater(window.email_settings_button.winfo_width(), 60)
                 update_x = update.winfo_rootx() - window.winfo_rootx()
                 self.assertGreaterEqual(update_x, 0)
                 self.assertLessEqual(update_x + update.winfo_width(), window.winfo_width())

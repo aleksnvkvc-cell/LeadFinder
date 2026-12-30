@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - feature/morpheus-secure-mail-settings
       - feature/morpheus-niche-professions
       - fix/morpheus-visible-update-button
       - feature/morpheus-updater-layout-v1

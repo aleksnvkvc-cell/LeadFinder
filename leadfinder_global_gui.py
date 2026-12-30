@@ -220,7 +220,7 @@ class GlobalLeadWindow(tk.Toplevel):
         return "break"
 
     def open_email_settings(self):
-        """Configure provider SMTP without showing or storing a plaintext secret."""
+        """Configure Google OAuth2 send-only connection or optional legacy SMTP."""
         dialog = tk.Toplevel(self)
         dialog.title("Morpheus // Email Settings")
         dialog.geometry("570x465")
@@ -250,14 +250,14 @@ class GlobalLeadWindow(tk.Toplevel):
             entry.insert(0, value)
             entry.grid(row=i, column=1, sticky="ew", padx=(8, 16), pady=9)
             entries.append(entry)
-        ttk.Label(dialog, text="Google App Password").grid(
+        ttk.Label(dialog, text="App Password (samo SMTP)").grid(
             row=4, column=0, sticky="w", padx=16, pady=9)
         secret = ttk.Entry(dialog, show="*")
         secret.grid(row=4, column=1, sticky="ew", padx=(8, 16), pady=9)
         ttk.Label(
             dialog,
-            text="Lozinka se čuva šifrovana Windows DPAPI zaštitom korisničkog naloga.\\n"
-                 "Ovo je SMTP sa TLS zaštitom, ne Gmail OAuth2.",
+            text="Preporučeno: Google OAuth2 — bez App Password lozinke.\\n"
+                 "SMTP lozinka je samo opciona, za stariji način povezivanja.",
             style="Muted.TLabel",
         ).grid(row=5, column=0, columnspan=2, sticky="w", padx=16, pady=9)
 
@@ -447,7 +447,7 @@ class GlobalLeadWindow(tk.Toplevel):
         if self._sending_email:
             return
         try:
-            config_from_env()
+            check_transport_config()
         except Exception as error:
             self.auto_email.set(False)
             messagebox.showerror("SMTP nije podešen", str(error), parent=self)

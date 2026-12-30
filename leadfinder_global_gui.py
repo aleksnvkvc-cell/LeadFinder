@@ -19,8 +19,10 @@ from leadfinder_global import (
 from branding import BACKGROUND, GOLD, INK, SURFACE, apply_theme, header, rounded_panel
 from updater_v1 import show_update_dialog
 from morpheus_search import scan as morpheus_scan, score_saved_row
-from morpheus_mailer import config_from_env, next_eligible_preview, send_one
+from morpheus_mailer import check_transport_config, next_eligible_preview, send_one
 from morpheus_secure_settings import load_settings, save_settings, delete_settings, SecureSettingsError
+from morpheus_google_oauth import (connect_google, disconnect_google,
+                                   has_connection, configured_google_sender)
 from morpheus_autopilot import import_optin_csv, check_candidate_health
 from website_outreach import (PAGES_REPO, contact_payload, publish_github_preview,
                               publish_preview, review_website, submit_contact)
@@ -221,7 +223,7 @@ class GlobalLeadWindow(tk.Toplevel):
         """Configure provider SMTP without showing or storing a plaintext secret."""
         dialog = tk.Toplevel(self)
         dialog.title("Morpheus // Email Settings")
-        dialog.geometry("550x370")
+        dialog.geometry("570x465")
         dialog.resizable(False, False)
         dialog.transient(self)
         dialog.configure(bg=BACKGROUND)
@@ -282,6 +284,73 @@ class GlobalLeadWindow(tk.Toplevel):
                     messagebox.showerror("Email Settings", str(error), parent=dialog)
                 else:
                     dialog.destroy()
+
+        def connect_oauth():
+            path = filedialog.askopenfilename(
+                title="Google Desktop OAuth Client JSON",
+                filetypes=[("Google OAuth JSON", "*.json")], parent=dialog
+            )
+            if not path:
+                return
+            address = entries[2].get().strip()
+            sender = entries[3].get().strip()
+            if address.casefold() != sender.casefold():
+                messagebox.showerror("Google OAuth2",
+                                     "USER i FROM EMAIL moraju biti ista Gmail adresa.",
+                                     parent=dialog)
+                return
+            google_button.configure(state="disabled")
+            oauth_status.set("Otvoriće se Google prijava u browseru…")
+
+            def worker():
+                try:
+                    connect_google(path, address)
+                    ok, msg = True, "Google OAuth2 povezan. App Password nije potreban."
+                except Exception:
+                    ok, msg = False, ("Google prijava nije završena. Proveri Desktop OAuth "
+                                      "JSON, Gmail API, test korisnike i Google prijavu.")
+                def finish():
+                    if not dialog.winfo_exists():
+                        return
+                    google_button.configure(state="normal")
+                    oauth_status.set("Povezano: " + address if ok else "Nije povezano")
+                    if ok:
+                        messagebox.showinfo("Google OAuth2", msg, parent=dialog)
+                    else:
+                        messagebox.showerror("Google OAuth2", msg, parent=dialog)
+                try:
+                    self.after(0, finish)
+                except RuntimeError:
+                    pass
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def disconnect_oauth():
+            if not messagebox.askyesno("Google OAuth2",
+                                       "Ukloniti lokalnu Google OAuth konekciju?",
+                                       parent=dialog):
+                return
+            try:
+                disconnect_google()
+            except Exception:
+                messagebox.showerror("Google OAuth2", "Ne mogu da uklonim token.",
+                                     parent=dialog)
+            else:
+                oauth_status.set("Nije povezano")
+
+        oauth_status = tk.StringVar(value="Nije povezano")
+        if has_connection():
+            try:
+                oauth_status.set("Povezano: " + configured_google_sender())
+            except Exception:
+                oauth_status.set("Konekcija zahteva ponovno povezivanje")
+        google_button = ttk.Button(dialog, text="Poveži Google OAuth2",
+                                   style="Accent.TButton", command=connect_oauth)
+        google_button.grid(row=7, column=0, sticky="w", padx=16, pady=8)
+        ttk.Label(dialog, textvariable=oauth_status, style="Muted.TLabel").grid(
+            row=7, column=1, sticky="w", padx=8)
+        ttk.Button(dialog, text="Isključi Google", command=disconnect_oauth).grid(
+            row=8, column=0, sticky="w", padx=16, pady=4)
 
         footer = ttk.Frame(dialog, padding=12)
         footer.grid(row=6, column=0, columnspan=2, sticky="e")
@@ -347,7 +416,7 @@ class GlobalLeadWindow(tk.Toplevel):
     def toggle_auto_email(self):
         if self.auto_email.get():
             try:
-                config_from_env()
+                check_transport_config()
                 with closing(self.db()) as db:
                     candidate, reason = next_eligible_preview(db)
             except Exception as error:
